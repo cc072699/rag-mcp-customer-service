@@ -1,0 +1,450 @@
+import { useEffect, useRef, useState } from 'react'
+import { ExternalLink, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
+import { api } from '../api'
+import type { ChatMessage } from '../types'
+import { GenUICard } from './GenUICard'
+import { RichText } from './RichText'
+
+interface SavedSession {
+  session_id: string
+  title: string
+  preview: string
+  updated_at: string
+}
+
+const STORAGE_ACTIVE_KEY = 'qmy_active_session_id'
+
+const STARTER_QUESTIONS = [
+  {
+    label: '深圳南山同城闪送 + 实时天气',
+    text: '我在深圳南山科技园，想买那件驼色双面羊绒大衣，能同城闪送吗？大概多久送到？顺便看看深圳今天天气冷不冷。',
+  },
+  {
+    label: '查订单闪送超时补偿',
+    text: '帮我查一下订单 QM-20261208-8841 同城闪送怎么还没到？超时了有补偿吗？',
+  },
+  {
+    label: '大衣偏大申请全额退款',
+    text: '订单 QM-20261206-7720 的双面羊绒大衣试穿偏大了，我要申请全额退款！',
+  },
+  {
+    label: '企业年会 60 件卫衣团购',
+    text: '我们公司年会想团购 60 件新疆长绒棉加绒卫衣，需要胸口刺绣公司 Logo 并开增值税专票，麻烦报个团购价。',
+  },
+  {
+    label: '尺码推荐与羊绒洗护',
+    text: '我身高 165cm 体重 112 斤，双面羊绒大衣建议选什么尺码？平时可以机洗吗？',
+  },
+]
+
+export function ChatWorkbench() {
+  const [sessions, setSessions] = useState<SavedSession[]>([])
+  const [activeId, setActiveId] = useState<string>(() => {
+    return localStorage.getItem(STORAGE_ACTIVE_KEY) || `chat-${Date.now().toString(36)}`
+  })
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [historyLoading, setHistoryLoading] = useState(true)
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  const refreshSessions = async () => {
+    try {
+      const res = await api.listChatSessions()
+      setSessions(res.sessions || [])
+      return res.sessions || []
+    } catch {
+      return []
+    }
+  }
+
+  const loadHistory = async (sid: string) => {
+    setHistoryLoading(true)
+    try {
+      const res = await api.getChatHistory(sid)
+      setMessages(res.messages || [])
+    } catch {
+      setMessages([])
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  // Initial load: restore persisted sessions & active thread from SQLite!
+  useEffect(() => {
+    ;(async () => {
+      const list = await refreshSessions()
+      const savedId = localStorage.getItem(STORAGE_ACTIVE_KEY)
+      const targetId = savedId || (list[0]?.session_id ?? activeId)
+      setActiveId(targetId)
+      localStorage.setItem(STORAGE_ACTIVE_KEY, targetId)
+      await loadHistory(targetId)
+    })()
+  }, [])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length])
+
+  const handleSelectSession = async (sid: string) => {
+    setActiveId(sid)
+    localStorage.setItem(STORAGE_ACTIVE_KEY, sid)
+    await loadHistory(sid)
+  }
+
+  const handleNewChat = () => {
+    const newId = `chat-${Date.now().toString(36)}`
+    setActiveId(newId)
+    localStorage.setItem(STORAGE_ACTIVE_KEY, newId)
+    setMessages([])
+  }
+
+  const handleDeleteSession = async (e: React.MouseEvent, sid: string) => {
+    e.stopPropagation()
+    await api.deleteChatHistory(sid)
+    const nextList = await refreshSessions()
+    if (sid === activeId) {
+      if (nextList.length > 0) {
+        await handleSelectSession(nextList[0].session_id)
+      } else {
+        handleNewChat()
+      }
+    }
+  }
+
+  const sendMessage = async (text?: string) => {
+    const query = (text ?? input).trim()
+    if (!query || loading) return
+    setInput('')
+    setLoading(true)
+
+    const visibleUserText = query.replace(/\s*\[GPS:[^\]]+\]\s*/gi, '').trim() || '已授权当前定位，帮我查最近门店距离'
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: visibleUserText,
+    }
+    const assistantId = `a-${Date.now() + 1}`
+    const placeholder: ChatMessage = {
+      id: assistantId,
+      role: 'assistant',
+      content: '',
+      ui_cards: [],
+      citations: [],
+      streaming: true,
+    }
+
+    const history = messages.slice(-6).map((m) => ({ role: m.role, content: m.content }))
+    setMessages((prev) => [...prev, userMsg, placeholder])
+
+    try {
+      await api.chatStream(
+        query,
+        activeId,
+        history,
+        {
+          onCard: (card) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, ui_cards: [...(m.ui_cards || []), card] } : m
+              )
+            )
+          },
+          onToken: (delta) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + delta } : m))
+            )
+          },
+          onDone: (payload) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: payload.reply,
+                      citations: payload.citations || [],
+                      ui_cards: payload.ui_cards || [],
+                      trace: payload.trace,
+                      streaming: false,
+                    }
+                  : m
+              )
+            )
+            refreshSessions()
+          },
+        },
+        '在线顾客'
+      )
+    } catch (err: any) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? { ...m, content: `暂时无法连接顾问服务：${err?.message || '请稍后重试'}`, streaming: false }
+            : m
+        )
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleFeedback = async (msg: ChatMessage, idx: number, rating: 'helpful' | 'unhelpful') => {
+    const prevUser = messages
+      .slice(0, idx)
+      .reverse()
+      .find((m) => m.role === 'user')
+    await api.submitFeedback(msg, prevUser?.content || '', activeId, rating)
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, feedback: rating } : m)))
+  }
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[#f7f8fa] text-gray-900">
+      {/* Left: Clean Persisted Chat History Sidebar (像真实现代客服 / 微信会话记录) */}
+      <aside className="flex w-68 shrink-0 flex-col border-r border-gray-200/80 bg-white">
+        <div className="flex items-center justify-between px-4 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white">
+              轻
+            </div>
+            <div>
+              <div className="text-[15px] font-semibold text-gray-900">轻棉语客服</div>
+              <div className="text-xs text-gray-400">7×24h 专属顾问</div>
+            </div>
+          </div>
+          <button
+            onClick={handleNewChat}
+            title="新建咨询"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 text-gray-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="px-4 pb-2 text-xs font-medium text-gray-400">历史咨询记录</div>
+
+        <div className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-4">
+          {sessions.length === 0 ? (
+            <div className="px-3 py-8 text-center text-xs text-gray-400">暂无历史咨询，发送消息后自动永久保存</div>
+          ) : (
+            sessions.map((s) => {
+              const active = s.session_id === activeId
+              return (
+                <div
+                  key={s.session_id}
+                  onClick={() => handleSelectSession(s.session_id)}
+                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 transition ${
+                    active ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-50'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <MessageSquare className={`h-4 w-4 shrink-0 ${active ? 'text-blue-600' : 'text-gray-400'}`} />
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium">{s.title}</div>
+                      <div className="text-[11px] text-gray-400">{s.updated_at}</div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => handleDeleteSession(e, s.session_id)}
+                    title="删除记录"
+                    className="hidden rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-500 group-hover:block"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        {/* Low-key Merchant Portal Link (Opens independent /admin in new tab) */}
+        <div className="border-t border-gray-100 p-3">
+          <a
+            href="/admin"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center justify-between rounded-xl px-3 py-2 text-xs text-gray-500 transition hover:bg-gray-50 hover:text-gray-900"
+          >
+            <span>商家运营后台</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+      </aside>
+
+      {/* Main: Spacious Human-Advisor Chat Canvas */}
+      <main className="flex min-w-0 flex-1 flex-col bg-[#f7f8fa]">
+        <header className="flex items-center justify-between border-b border-gray-200/80 bg-white px-7 py-3.5">
+          <div className="flex items-center gap-3.5">
+            <div className="relative">
+              <img
+                src="/images/agent-avatar.jpg"
+                alt="林小夏"
+                className="h-10 w-10 rounded-full object-cover"
+              />
+              <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-base font-semibold text-gray-900">林小夏</span>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                  在线服务中
+                </span>
+              </div>
+              <div className="text-[13px] text-gray-500">轻棉语品质服饰 · 专属穿搭与售后顾问</div>
+            </div>
+          </div>
+        </header>
+
+        {/* Conversation Feed */}
+        <div className="flex-1 overflow-y-auto px-7 py-6">
+          {historyLoading ? (
+            <div className="py-20 text-center text-sm text-gray-400">正在加载历史对话…</div>
+          ) : messages.length === 0 ? (
+            <div className="mx-auto mt-10 max-w-2xl">
+              <div className="rounded-2xl border border-gray-200/80 bg-white p-8 text-center shadow-2xs">
+                <img
+                  src="/images/agent-avatar.jpg"
+                  alt="林小夏"
+                  className="mx-auto h-16 w-16 rounded-full object-cover shadow-xs"
+                />
+                <h1 className="mt-4 text-xl font-semibold text-gray-900">您好，我是您的专属顾问林小夏</h1>
+                <p className="mt-2 text-[15px] leading-relaxed text-gray-500">
+                  请问有什么可以帮您？我可以为您查附近门店 1 小时闪送与天气穿搭、查订单进度、推荐尺码或办理 7 天无理由退换。
+                </p>
+
+                <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+                  {STARTER_QUESTIONS.map((q) => (
+                    <button
+                      key={q.label}
+                      onClick={() => sendMessage(q.text)}
+                      className="rounded-full border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-3xl space-y-6">
+              {messages.map((msg, idx) => (
+                <div
+                  key={msg.id}
+                  className={`flex items-start gap-3.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  {msg.role === 'assistant' && (
+                    <img
+                      src="/images/agent-avatar.jpg"
+                      alt="林小夏"
+                      className="mt-0.5 h-9 w-9 shrink-0 rounded-full object-cover"
+                    />
+                  )}
+
+                  <div className={`max-w-[84%] space-y-3 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                    <div
+                      className={`rounded-2xl px-5 py-3.5 ${
+                        msg.role === 'user'
+                          ? 'bg-blue-600 text-[15px] leading-7 text-white'
+                          : 'border border-gray-200/80 bg-white text-gray-800 shadow-2xs'
+                      }`}
+                    >
+                      {msg.role === 'user' ? (
+                        msg.content
+                      ) : msg.content ? (
+                        <RichText text={msg.content} />
+                      ) : (
+                        <span className="text-sm text-gray-400">小夏正在为您核实，请稍等片刻…</span>
+                      )}
+                    </div>
+
+                    {msg.ui_cards && msg.ui_cards.length > 0 && (
+                      <div className="space-y-3">
+                        {msg.ui_cards.map((card, cIdx) => (
+                          <GenUICard key={cIdx} card={card} onSendMessage={(t) => sendMessage(t)} />
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.role === 'assistant' && !msg.streaming && (
+                      <div className="flex items-center justify-end gap-1.5 px-1 text-xs text-gray-400">
+                        <span>这次回复有帮助吗？</span>
+                        <button
+                          onClick={() => handleFeedback(msg, idx, 'helpful')}
+                          className={`rounded-lg p-1.5 transition ${
+                            msg.feedback === 'helpful'
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : 'hover:bg-gray-200/70 hover:text-gray-600'
+                          }`}
+                        >
+                          <ThumbsUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleFeedback(msg, idx, 'unhelpful')}
+                          className={`rounded-lg p-1.5 transition ${
+                            msg.feedback === 'unhelpful'
+                              ? 'bg-red-50 text-red-600'
+                              : 'hover:bg-gray-200/70 hover:text-gray-600'
+                          }`}
+                        >
+                          <ThumbsDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {msg.role === 'user' && (
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-semibold text-blue-700">
+                      我
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Clean Composer */}
+        <div className="border-t border-gray-200/80 bg-white px-7 py-4">
+          <div className="mx-auto max-w-3xl">
+            {messages.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap gap-2">
+                {STARTER_QUESTIONS.slice(0, 4).map((q) => (
+                  <button
+                    key={q.label}
+                    disabled={loading}
+                    onClick={() => sendMessage(q.text)}
+                    className="rounded-full border border-gray-200 bg-gray-50 px-3.5 py-1 text-[13px] text-gray-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                sendMessage()
+              }}
+              className="flex items-center gap-3"
+            >
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="输入您想咨询的问题，按 Enter 发送…"
+                className="flex-1 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-[15px] text-gray-900 outline-none transition focus:border-blue-500 focus:bg-white"
+              />
+              <button
+                type="submit"
+                disabled={loading || !input.trim()}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                发送
+              </button>
+            </form>
+          </div>
+        </div>
+      </main>
+    </div>
+  )
+}
