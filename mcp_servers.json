@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "amap-maps-streamableHTTP": {
+      "url": "https://mcp.amap.com/mcp?key=${AMAP_API_KEY}",
+      "description": "高德地图官方 MCP Server（12 项真实能力：地理编码、真实距离、骑行/闪送时长、实时天气）",
+      "enabled": true,
+      "transport": "streamable-http"
+    },
+    "qingmianyu-commerce": {
+      "command": "python",
+      "args": ["-m", "backend.app.mcp_server.server"],
+      "description": "轻棉语服饰业务 MCP Server（订单/同城闪送/门店库存/售后工单/知识库检索）",
+      "enabled": true,
+      "transport": "stdio"
+    },
+    "feishu-official-mcp": {
+      "command": "npx",
+      "args": ["-y", "@larksuiteoapi/lark-mcp", "mcp", "-a", "${FEISHU_APP_ID}", "-s", "${FEISHU_APP_SECRET}"],
+      "description": "可选：飞书官方 MCP Server（配置飞书自建应用凭证后启用）",
+      "enabled": false,
+      "transport": "stdio"
+    }
+  }
+}
