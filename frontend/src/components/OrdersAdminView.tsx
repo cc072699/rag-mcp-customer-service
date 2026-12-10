@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
-import { MapPin, RefreshCw, Truck } from 'lucide-react'
+import { RefreshCw, Search } from 'lucide-react'
 import { api } from '../api'
 
-const ORDER_STATUS_CN: Record<string, { label: string; cls: string }> = {
-  PROCESSING: { label: '待发货', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  SHIPPED: { label: '配送中', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
-  DELIVERED: { label: '已签收', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  REFUNDED: { label: '已退款', cls: 'bg-gray-100 text-gray-600 border-gray-200' },
+const ORDER_STATUS_META: Record<string, { label: string; dot: string; text: string }> = {
+  PROCESSING: { label: '待发货', dot: 'bg-[#ff7d00]', text: 'text-[#d25f00]' },
+  SHIPPED: { label: '配送中', dot: 'bg-[#165dff]', text: 'text-[#165dff]' },
+  DELIVERED: { label: '已签收', dot: 'bg-[#00b42a]', text: 'text-[#009a29]' },
+  REFUNDED: { label: '已退款', dot: 'bg-[#86909c]', text: 'text-[#4e5969]' },
 }
 
 export function OrdersAdminView() {
   const [orders, setOrders] = useState<any[]>([])
   const [filter, setFilter] = useState<string>('ALL')
+  const [kw, setKw] = useState('')
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
@@ -31,130 +32,190 @@ export function OrdersAdminView() {
 
   const handleStatusChange = async (orderId: string, status: string) => {
     await api.updateAdminOrderStatus(orderId, status)
-    setToast(`订单 ${orderId} 状态已更新为「${ORDER_STATUS_CN[status]?.label || status}」，前台客服查询已同步生效`)
-    setTimeout(() => setToast(null), 3000)
+    setToast(`订单 ${orderId} 状态已更新为「${ORDER_STATUS_META[status]?.label || status}」`)
+    setTimeout(() => setToast(null), 2800)
     load()
   }
 
-  const visible = filter === 'ALL' ? orders : orders.filter((o) => o.status === filter)
+  const totalGmv = orders.reduce((acc, o) => acc + (o.status === 'REFUNDED' ? 0 : Number(o.amount_cny || 0)), 0)
+  const processingCnt = orders.filter((o) => o.status === 'PROCESSING').length
+  const shippedCnt = orders.filter((o) => o.status === 'SHIPPED').length
+
+  const visible = orders.filter((o) => {
+    if (filter !== 'ALL' && o.status !== filter) return false
+    const q = kw.trim().toLowerCase()
+    if (!q) return true
+    return (
+      String(o.order_id).toLowerCase().includes(q) ||
+      String(o.product_name).toLowerCase().includes(q) ||
+      String(o.customer_name).toLowerCase().includes(q) ||
+      String(o.customer_phone).toLowerCase().includes(q) ||
+      String(o.warehouse).toLowerCase().includes(q)
+    )
+  })
 
   return (
-    <div className="flex h-full flex-1 flex-col overflow-y-auto bg-[#f5f7fa] p-6">
-      <div className="mb-5 flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-semibold text-gray-900">订单管理</h1>
-          <p className="mt-0.5 text-sm text-gray-500">管理全渠道订单与履约状态，修改后客服实时查单立即同步</p>
+    <div className="flex h-full flex-1 flex-col overflow-y-auto p-5">
+      {/* KPI Summary Strip */}
+      <div className="mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
+          <div className="text-[12px] text-[#86909c]">全渠道订单数</div>
+          <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">{orders.length}</div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">含直营门店闪送与顺丰仓发</div>
         </div>
-        <button
-          onClick={load}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> 刷新
-        </button>
+        <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
+          <div className="text-[12px] text-[#86909c]">有效成交总额 (GMV)</div>
+          <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">
+            ¥{totalGmv.toLocaleString()}
+          </div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">已剔除已退款订单</div>
+        </div>
+        <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
+          <div className="text-[12px] text-[#86909c]">待发货订单</div>
+          <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#d25f00]">{processingCnt}</div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">需尽快安排门店打包发出</div>
+        </div>
+        <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
+          <div className="text-[12px] text-[#86909c]">在途配送中</div>
+          <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#165dff]">{shippedCnt}</div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">支持前台实时查询轨迹与赔付</div>
+        </div>
       </div>
 
       {toast && (
-        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+        <div className="mb-3.5 rounded-md border border-[#aff0b5] bg-[#e8ffea] px-3.5 py-2 text-[13px] text-[#009a29]">
           {toast}
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        {[
-          { id: 'ALL', label: `全部订单 (${orders.length})` },
-          { id: 'PROCESSING', label: '待发货' },
-          { id: 'SHIPPED', label: '配送中' },
-          { id: 'DELIVERED', label: '已签收' },
-          { id: 'REFUNDED', label: '已退款' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setFilter(tab.id)}
-            className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
-              filter === tab.id
-                ? 'bg-blue-600 text-white'
-                : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-gray-200 bg-gray-50/80 text-xs text-gray-500">
-            <tr>
-              <th className="px-4 py-3.5 font-medium">商品与订单号</th>
-              <th className="px-4 py-3.5 font-medium">买家与收货地</th>
-              <th className="px-4 py-3.5 font-medium">渠道与发货门店</th>
-              <th className="px-4 py-3.5 font-medium">实付金额</th>
-              <th className="px-4 py-3.5 font-medium">状态管理</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {visible.map((o) => {
-              const st = ORDER_STATUS_CN[o.status] || { label: o.status, cls: 'bg-gray-100 text-gray-600 border-gray-200' }
+      {/* Main Data Card */}
+      <div className="flex flex-1 flex-col overflow-hidden rounded-lg border border-[#e5e6eb] bg-white">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e6eb] px-4">
+          <div className="flex items-center gap-5">
+            {[
+              { id: 'ALL', label: '全部', count: orders.length },
+              { id: 'PROCESSING', label: '待发货', count: processingCnt },
+              { id: 'SHIPPED', label: '配送中', count: shippedCnt },
+              { id: 'DELIVERED', label: '已签收', count: orders.filter((o) => o.status === 'DELIVERED').length },
+              { id: 'REFUNDED', label: '已退款', count: orders.filter((o) => o.status === 'REFUNDED').length },
+            ].map((tab) => {
+              const active = filter === tab.id
               return (
-                <tr key={o.order_id} className="hover:bg-gray-50/60">
-                  <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-3">
-                      <img
-                        src={o.image_url}
-                        alt={o.product_name}
-                        className="h-12 w-12 shrink-0 rounded-lg border border-gray-100 object-cover"
-                      />
-                      <div>
-                        <div className="font-medium text-gray-900">{o.product_name}</div>
-                        <div className="mt-0.5 font-mono text-xs text-gray-400">
-                          {o.order_id} · {o.created_at}
+                <button
+                  key={tab.id}
+                  onClick={() => setFilter(tab.id)}
+                  className={`relative py-3 text-[13px] transition-colors ${
+                    active ? 'font-medium text-[#165dff]' : 'text-[#4e5969] hover:text-[#1d2129]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="tabular-nums ml-1 text-[12px] text-[#86909c]">{tab.count}</span>
+                  {active && <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-[#165dff]" />}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 py-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#86909c]" />
+              <input
+                value={kw}
+                onChange={(e) => setKw(e.target.value)}
+                placeholder="搜索订单号 / 客户 / 商品 / 门店"
+                className="h-8 w-60 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] pl-8 pr-3 text-[12px] text-[#1d2129] outline-none transition focus:border-[#165dff] focus:bg-white"
+              />
+            </div>
+            <button
+              onClick={load}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#e5e6eb] bg-white px-3 text-[12px] text-[#4e5969] hover:border-[#c9cdd4] hover:text-[#1d2129]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> 刷新
+            </button>
+          </div>
+        </div>
+
+        {/* Table */}
+        <div className="flex-1 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-[#e5e6eb] bg-[#f7f8fa] text-[12px] text-[#4e5969]">
+                <th className="px-4 py-2.5 font-medium">商品与订单编号</th>
+                <th className="px-4 py-2.5 font-medium">买家与收货地址</th>
+                <th className="px-4 py-2.5 font-medium">渠道与履约门店</th>
+                <th className="px-4 py-2.5 text-right font-medium">实付金额</th>
+                <th className="px-4 py-2.5 font-medium">状态</th>
+                <th className="px-4 py-2.5 text-right font-medium">状态操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f0f1f5]">
+              {visible.map((o) => {
+                const st = ORDER_STATUS_META[o.status] || { label: o.status, dot: 'bg-[#86909c]', text: 'text-[#4e5969]' }
+                return (
+                  <tr key={o.order_id} className="transition-colors hover:bg-[#f7f8fa]/70">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={o.image_url}
+                          alt={o.product_name}
+                          className="h-10 w-10 shrink-0 rounded border border-[#e5e6eb] bg-[#f7f8fa] object-cover"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-[#1d2129]">{o.product_name}</div>
+                          <div className="tabular-nums mt-0.5 font-mono text-[11px] text-[#86909c]">
+                            {o.order_id} · {o.created_at}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <div className="font-medium text-gray-900">
-                      {o.customer_name} <span className="font-normal text-gray-400">{o.customer_phone}</span>
-                    </div>
-                    <div className="mt-0.5 flex items-center gap-1 text-xs text-gray-500">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-                      <span className="max-w-xs truncate">{o.shipping_address}</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <div className="text-gray-800">{o.channel}</div>
-                    <div className="mt-0.5 flex items-center gap-1 text-xs text-gray-500">
-                      <Truck className="h-3.5 w-3.5 text-gray-400" />
-                      <span>
-                        {o.warehouse} · {o.carrier}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 font-mono text-base font-semibold text-gray-900">
-                    ¥{Number(o.amount_cny).toFixed(0)}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-2">
-                      <span className={`rounded-md border px-2.5 py-0.5 text-xs font-medium ${st.cls}`}>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-[#1d2129]">
+                        <span className="font-medium">{o.customer_name}</span>
+                        <span className="tabular-nums ml-2 font-mono text-[12px] text-[#86909c]">{o.customer_phone}</span>
+                      </div>
+                      <div className="mt-0.5 max-w-[260px] truncate text-[12px] text-[#86909c]">{o.shipping_address}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-[#1d2129]">{o.warehouse}</div>
+                      <div className="mt-0.5 text-[12px] text-[#86909c]">
+                        {o.channel} · {o.carrier}
+                      </div>
+                    </td>
+                    <td className="tabular-nums px-4 py-3 text-right font-medium text-[#1d2129]">
+                      ¥{Number(o.amount_cny).toFixed(0)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${st.text}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
                         {st.label}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
                       <select
                         value={o.status}
                         onChange={(e) => handleStatusChange(o.order_id, e.target.value)}
-                        className="rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 outline-none focus:border-blue-500"
+                        className="h-7 rounded border border-[#e5e6eb] bg-white px-2 text-[12px] text-[#4e5969] outline-none transition hover:border-[#c9cdd4] focus:border-[#165dff]"
                       >
                         <option value="PROCESSING">待发货</option>
                         <option value="SHIPPED">配送中</option>
                         <option value="DELIVERED">已签收</option>
                         <option value="REFUNDED">已退款</option>
                       </select>
-                    </div>
+                    </td>
+                  </tr>
+                )
+              })}
+              {visible.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-[13px] text-[#86909c]">
+                    未找到符合条件的订单记录
                   </td>
                 </tr>
-              )
-            })}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )
