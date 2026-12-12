@@ -13,9 +13,9 @@ export function BusinessDataHub() {
       <div className="flex shrink-0 items-center justify-between border-b border-[#e5e6eb] bg-white px-5">
         <div className="flex items-center gap-6">
           {[
-            { id: 'orders', label: '订单数据（MCP 查单联调）' },
-            { id: 'products', label: '商品与四城门店库存' },
-            { id: 'customers', label: '客户会员档案' },
+            { id: 'orders', label: '租赁订单（MCP 查单联调）' },
+            { id: 'products', label: '器材目录与四城可租档期' },
+            { id: 'customers', label: '租客与企业档案' },
           ].map((t) => {
             const active = tab === t.id
             return (

@@ -8,11 +8,11 @@ interface Props {
 }
 
 const SKILL_NAME_CN: Record<string, string> = {
-  'presales-inquiry': '售前选码 / 面料 / 团购',
-  'logistics-exception': '同城闪送 / 物流轨迹',
-  'aftersales-refund': '退换货 / 退款风控',
-  'inventory-ops': '门店现货 / 调拨查询',
-  'general-qa': '通用品牌与门店咨询',
+  'presales-inquiry': '器材选型 / 租金免押 / 团租',
+  'logistics-exception': '同城闪送 / 物流轨迹 / 改址',
+  'aftersales-refund': '退租风控 / 安心保 / 故障排查',
+  'inventory-ops': '门店可用档期 / 现货查询',
+  'general-qa': '通用租赁与门店咨询',
 }
 
 const ALERT_BADGE: Record<string, { label: string; dot: string; text: string }> = {

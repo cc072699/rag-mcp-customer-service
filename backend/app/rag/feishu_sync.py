@@ -137,6 +137,15 @@ class FeishuWikiSyncAdapter:
             synced_docs.append(title)
 
         if synced_docs:
+            # Single Source of Truth: remove local_md seed duplicates once live Feishu Wiki docs are synced
+            from backend.app.db.models import KnowledgeChunk, KnowledgeDoc
+            from backend.app.db.session import get_db_session
+
+            with get_db_session() as db:
+                local_ids = [d.doc_id for d in db.query(KnowledgeDoc).filter(KnowledgeDoc.source_type == "local_md").all()]
+                if local_ids:
+                    db.query(KnowledgeChunk).filter(KnowledgeChunk.doc_id.in_(local_ids)).delete(synchronize_session=False)
+                    db.query(KnowledgeDoc).filter(KnowledgeDoc.doc_id.in_(local_ids)).delete(synchronize_session=False)
             rag.reload_index()
         return {
             "ok": True,
@@ -144,7 +153,7 @@ class FeishuWikiSyncAdapter:
             "space_id": target_space,
             "synced": len(synced_docs),
             "titles": synced_docs,
-            "message": f"已通过 lark-cli 从飞书知识空间同步 {len(synced_docs)} 篇文档并完成切片索引。",
+            "message": f"已通过 lark-cli 同步 {len(synced_docs)} 篇飞书 Wiki 主知识库文档（已自动去重清理本地种子副本）。",
         }
 
     def _get_tenant_access_token(self) -> str:
@@ -240,7 +249,7 @@ def send_feishu_hitl_webhook(ticket: dict[str, Any]) -> bool:
                         f"**关联订单**：{ticket.get('order_id')}\n"
                         f"**工单类型**：{ticket.get('ticket_type')} | **涉及金额**：¥{ticket.get('amount_usd', 0):.0f}\n"
                         f"**拦截原因**：{ticket.get('hitl_reason') or ticket.get('reason')}\n"
-                        f"请登录轻棉语智能客服运营台【转人工与审批工单】进行审批。"
+                        f"请登录深域租机智能客服运营台【转人工与审批工单】进行审批。"
                     ),
                 }
             ],

@@ -120,7 +120,7 @@ export function CustomersAdminView() {
                 <th className="px-4 py-2.5 font-medium">客户姓名与手机</th>
                 <th className="px-4 py-2.5 font-medium">会员等级</th>
                 <th className="px-4 py-2.5 text-right font-medium">累计消费</th>
-                <th className="px-4 py-2.5 font-medium">尺码偏好</th>
+                <th className="px-4 py-2.5 font-medium">免押资质</th>
                 <th className="px-4 py-2.5 font-medium">常用地址与标签</th>
               </tr>
             </thead>

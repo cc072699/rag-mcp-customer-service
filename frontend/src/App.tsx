@@ -84,10 +84,10 @@ function AdminPortal() {
       <aside className="flex w-[228px] shrink-0 flex-col border-r border-[#E8EAEF] bg-[#FAFAFB] select-none">
         <div className="flex h-[56px] items-center gap-2.5 border-b border-[#ECEEF2] px-4">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1D2129] text-[13px] font-semibold text-white shadow-xs">
-            轻
+            深
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold tracking-tight text-[#1D2129]">轻棉语客服中心</div>
+            <div className="truncate text-[14px] font-semibold tracking-tight text-[#1D2129]">深域租机客服中心</div>
           </div>
         </div>
 

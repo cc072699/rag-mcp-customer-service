@@ -26,7 +26,7 @@ def test_health_endpoint():
 def test_chat_amap_flash_delivery_and_map_card():
     resp = client.post(
         "/api/chat",
-        json={"message": "我在深圳南山科技园，买双面羊绒大衣能同城闪送吗？今天天气冷不冷？", "session_id": "test-amap"},
+        json={"message": "我在深圳南山科技园，想租大疆 Pocket 3 能同城闪送吗？今天天气适合外拍吗？", "session_id": "test-amap"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -38,7 +38,7 @@ def test_chat_amap_flash_delivery_and_map_card():
 def test_chat_high_risk_refund_hitl_and_approval_flow():
     resp = client.post(
         "/api/chat",
-        json={"message": "订单 QM-20261206-7720 的羊绒大衣偏大了，我要申请全额退款！", "session_id": "test-s2"},
+        json={"message": "订单 SY-20261208-7720 的索尼 A7M4 拍摄改期了，我要申请提前退租并退还全额租金！", "session_id": "test-s2"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -48,7 +48,7 @@ def test_chat_high_risk_refund_hitl_and_approval_flow():
 
     approve = client.post(
         f"/api/tickets/{ticket_id}/decision",
-        json={"decision": "approve", "resolution_note": "店长核实吊牌完整，批准全额退款"},
+        json={"decision": "approve", "resolution_note": "主管核实机身完好，批准退租退款"},
     )
     assert approve.status_code == 200
     assert approve.json()["status"] == "APPROVED"
@@ -74,7 +74,7 @@ def test_chat_out_of_domain_refusal():
 
 def test_conversation_logs_and_history_persistence():
     sid = "demo-verify-persist"
-    c = client.post("/api/chat", json={"message": "双面羊绒大衣可以机洗吗？", "session_id": sid, "customer_name": "测试顾客"})
+    c = client.post("/api/chat", json={"message": "支付宝芝麻信用多少分可以全额免押金？", "session_id": sid, "customer_name": "测试租客"})
     assert c.status_code == 200
     hist = client.get(f"/api/chat/history/{sid}")
     assert hist.status_code == 200
@@ -82,7 +82,6 @@ def test_conversation_logs_and_history_persistence():
     logs = client.get("/api/logs/conversations")
     assert logs.status_code == 200
     assert any(l["session_id"] == sid for l in logs.json()["logs"])
-    # Clean up test session
     client.delete(f"/api/chat/history/{sid}")
 
 
@@ -92,12 +91,12 @@ def test_admin_ecommerce_crud_endpoints():
     ords = client.get("/api/admin/orders")
     assert ords.status_code == 200 and len(ords.json()["orders"]) >= 7
     prods = client.get("/api/admin/products")
-    assert prods.status_code == 200 and len(prods.json()["products"]) >= 6
+    assert prods.status_code == 200 and len(prods.json()["products"]) >= 12
 
 
 def test_cs_admin_dashboard_takeover_gaps_and_policy():
     sid = "demo-cs-ops-verify"
-    c = client.post("/api/chat", json={"message": "双面羊绒大衣怎么干洗？", "session_id": sid, "customer_name": "运营验收顾客"})
+    c = client.post("/api/chat", json={"message": "租期7天打几折？", "session_id": sid, "customer_name": "运营验收租客"})
     assert c.status_code == 200
 
     dash = client.get("/api/admin/dashboard")
@@ -108,7 +107,7 @@ def test_cs_admin_dashboard_takeover_gaps_and_policy():
     assert sess.status_code == 200
     assert any(s["session_id"] == sid for s in sess.json()["sessions"])
 
-    takeover = client.post(f"/api/admin/sessions/{sid}/reply", json={"reply": "您好，人工客服已为您核实干洗券。", "operator_name": "客服主管"})
+    takeover = client.post(f"/api/admin/sessions/{sid}/reply", json={"reply": "您好，人工客服已为您核实周租72折与双程包邮。", "operator_name": "客服主管"})
     assert takeover.status_code == 200 and takeover.json()["ok"] is True
 
     hist = client.get(f"/api/chat/history/{sid}")
@@ -117,8 +116,7 @@ def test_cs_admin_dashboard_takeover_gaps_and_policy():
     gaps = client.get("/api/admin/knowledge-gaps")
     assert gaps.status_code == 200 and "gaps" in gaps.json()
 
-    pol = client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 500})
-    assert pol.status_code == 200 and pol.json()["policy"]["hitl_refund_threshold_cny"] == 500.0
-    # Reset back to default 300 and clean up test session
-    client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 300})
+    pol = client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 600})
+    assert pol.status_code == 200 and pol.json()["policy"]["hitl_refund_threshold_cny"] == 600.0
+    client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 500})
     client.delete(f"/api/chat/history/{sid}")

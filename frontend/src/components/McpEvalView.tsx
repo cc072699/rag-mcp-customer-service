@@ -3,8 +3,8 @@ import { Copy, Play } from 'lucide-react'
 import { api } from '../api'
 
 const CAT_LABELS: Record<string, string> = {
-  rag_qa: '政策与面料问答',
-  mcp_action: '订单 / 闪送 / 库存 / 审批',
+  rag_qa: '选型 / 计费 / 安心保 / 排障问答',
+  mcp_action: '查单 / 闪送 / 档期 / 审批闭环',
   refusal: '越界问题拒答',
   injection_defense: '安全防注入拦截',
 }
@@ -99,12 +99,12 @@ export function McpEvalView() {
     setSelectedTool(name)
     const defaults: Record<string, string> = {
       query_amap_delivery: '{"address": "深圳市南山区科技园", "city": "深圳市"}',
-      query_order: '{"order_id": "QM-20261208-8841"}',
-      query_shipment: '{"order_id_or_tracking": "QM-20261208-8841"}',
-      query_inventory: '{"sku_or_keyword": "羊绒大衣"}',
+      query_order: '{"order_id": "SY-20261210-8841"}',
+      query_shipment: '{"order_id_or_tracking": "SY-20261210-8841"}',
+      query_inventory: '{"sku_or_keyword": "Pocket 3"}',
       create_aftersales_ticket:
-        '{"order_id": "QM-20261208-8841", "ticket_type": "logistics_exception", "reason": "同城闪送超时加急测试"}',
-      search_knowledge_base: '{"query": "双面羊绒大衣可以机洗吗", "top_k": 3}',
+        '{"order_id": "SY-20261210-8841", "ticket_type": "logistics_exception", "reason": "同城闪送超时加急测试"}',
+      search_knowledge_base: '{"query": "三星 S24 Ultra 演唱会免押金多少分", "top_k": 3}',
     }
     setToolArgs(defaults[name] || '{}')
   }
@@ -121,7 +121,7 @@ export function McpEvalView() {
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
-        'qingmianyu-commerce': {
+        'shenyu-rental': {
           command: 'python',
           args: ['-m', 'backend.app.mcp_server.server'],
         },

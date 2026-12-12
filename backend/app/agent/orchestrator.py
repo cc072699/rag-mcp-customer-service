@@ -15,11 +15,11 @@ from backend.app.mcp_server.registry import execute_mcp_tool
 from backend.app.rag.feishu_sync import send_feishu_hitl_webhook
 
 
-_ORDER_ID_RE = re.compile(r"(QM-\d{8}-\d{4})", re.IGNORECASE)
+_ORDER_ID_RE = re.compile(r"(SY-\d{8}-\d{4})", re.IGNORECASE)
 _SHORT_ORDER_RE = re.compile(r"(?:订单|单号|order)[^\d]{0,4}(\d{4})\b", re.IGNORECASE)
 _PHONE_LAST4_RE = re.compile(r"1[3-9]\d[\d\*]{4}(\d{4})|(?:尾号|后四位|后4位|手机)[^\d]{0,4}(\d{4})")
-_SKU_RE = re.compile(r"(QMY-[A-Z0-9]{3,12})", re.IGNORECASE)
-_BULK_QTY_RE = re.compile(r"(\d{2,4})\s*(?:件|套|条|个)", re.IGNORECASE)
+_SKU_RE = re.compile(r"(SY-[A-Z0-9]{3,12})", re.IGNORECASE)
+_BULK_QTY_RE = re.compile(r"(\d{1,4})\s*(?:台|套|部|个)", re.IGNORECASE)
 _GPS_RE = re.compile(r"\[GPS:(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\]", re.IGNORECASE)
 
 _KNOWN_CUSTOMER_NAMES = [
@@ -28,32 +28,57 @@ _KNOWN_CUSTOMER_NAMES = [
 ]
 
 _SKU_UNIT_PRICE = {
-    "QMY-COAT01": ("双面羊绒中长款大衣（驼色）", 899.0),
-    "QMY-HOOD02": ("新疆长绒棉加绒连帽卫衣（奶白色）", 269.0),
-    "QMY-SHIRT03": ("重磅真丝垂感衬衫（香槟色）", 399.0),
-    "QMY-JEANS04": ("高腰直筒微弹牛仔裤（复古蓝）", 229.0),
+    "SY-POCKET3": ("大疆 Osmo Pocket 3 全能套装", 55.0),
+    "SY-A7M4": ("索尼 Alpha 7 IV 全画幅微单", 158.0),
+    "SY-X100VI": ("富士 X100VI 复古旁轴相机", 119.0),
+    "SY-S24U": ("三星 Galaxy S24 Ultra 演唱会神器", 79.0),
+    "SY-AIR3S": ("大疆 Air 3S 畅飞三电航拍套装", 138.0),
+    "SY-MBP14": ("MacBook Pro 14 (M4 Pro 24G+1TB)", 109.0),
+    "SY-SIGMA2470": ("适马 24-70mm F2.8 (索尼E口)", 68.0),
+    "SY-RS4PRO": ("大疆 RS4 Pro 三轴稳定器", 65.0),
+    "SY-IPAD13": ("iPad Pro 13 + Apple Pencil Pro", 75.0),
+    "SY-PS5PRO": ("索尼 PS5 Pro 双手柄套装", 69.0),
+    "SY-XGIMI": ("极米 RS10 4K 激光投影仪", 59.0),
+    "SY-QUEST3": ("Meta Quest 3 (512GB) MR头显", 72.0),
 }
 
 _SKU_KEYWORD_MAP = {
-    "羊绒": "QMY-COAT01",
-    "大衣": "QMY-COAT01",
-    "外套": "QMY-COAT01",
-    "coat": "QMY-COAT01",
-    "卫衣": "QMY-HOOD02",
-    "加绒": "QMY-HOOD02",
-    "连帽": "QMY-HOOD02",
-    "hood": "QMY-HOOD02",
-    "真丝": "QMY-SHIRT03",
-    "衬衫": "QMY-SHIRT03",
-    "shirt": "QMY-SHIRT03",
-    "牛仔裤": "QMY-JEANS04",
-    "裤子": "QMY-JEANS04",
-    "jeans": "QMY-JEANS04",
+    "pocket": "SY-POCKET3",
+    "口袋": "SY-POCKET3",
+    "osmo": "SY-POCKET3",
+    "a7m4": "SY-A7M4",
+    "索尼": "SY-A7M4",
+    "微单": "SY-A7M4",
+    "x100": "SY-X100VI",
+    "富士": "SY-X100VI",
+    "三星": "SY-S24U",
+    "s24": "SY-S24U",
+    "演唱会": "SY-S24U",
+    "air3": "SY-AIR3S",
+    "air 3": "SY-AIR3S",
+    "无人机": "SY-AIR3S",
+    "航拍": "SY-AIR3S",
+    "macbook": "SY-MBP14",
+    "笔记本": "SY-MBP14",
+    "电脑": "SY-MBP14",
+    "适马": "SY-SIGMA2470",
+    "24-70": "SY-SIGMA2470",
+    "镜头": "SY-SIGMA2470",
+    "rs4": "SY-RS4PRO",
+    "稳定器": "SY-RS4PRO",
+    "ipad": "SY-IPAD13",
+    "平板": "SY-IPAD13",
+    "ps5": "SY-PS5PRO",
+    "游戏机": "SY-PS5PRO",
+    "极米": "SY-XGIMI",
+    "投影": "SY-XGIMI",
+    "quest": "SY-QUEST3",
+    "vr": "SY-QUEST3",
 }
 
 _STORE_MAP = {
-    "海岸城": "深圳海岸城旗舰店",
-    "万象天地": "深圳万象天地店",
+    "海岸城": "深圳海岸城体验店",
+    "万象天地": "深圳万象天地取还点",
     "天环": "广州天环广场店",
     "湖滨": "杭州湖滨银泰店",
     "银泰": "杭州湖滨银泰店",
@@ -259,14 +284,14 @@ def run_agent_turn(
     sku = _extract_sku(user_query)
     store_filter = _extract_store_filter(user_query)
 
-    wants_refund = any(k in q_low for k in ["退款", "退货", "退钱", "refund", "return"])
-    wants_address_change = any(k in q_low for k in ["改地址", "修改地址", "修改收货地址", "改收货地址", "换地址", "改址"])
-    wants_replacement = any(k in q_low for k in ["换货", "换尺码", "换码", "补发"])
+    wants_refund = any(k in q_low for k in ["退款", "退租", "退押金", "退货", "退钱", "取消订单", "refund"])
+    wants_address_change = any(k in q_low for k in ["改地址", "修改地址", "修改收货地址", "改收货地址", "换地址", "改址", "改送"])
+    wants_replacement = any(k in q_low for k in ["补发", "漏发", "换机", "续租"])
     wants_logistics = any(k in q_low for k in ["物流", "快递", "还没到", "到哪", "骑手", "超时", "派送", "顺丰"])
-    wants_inventory = any(k in q_low for k in ["库存", "有货", "缺货", "现货", "有没有货", "还有货"])
-    wants_group_buy = any(k in q_low for k in ["团购", "批发", "定制", "年会", "工服", "采购", "报价", "专票", "刺绣", "logo"])
+    wants_inventory = any(k in q_low for k in ["库存", "有货", "缺货", "现货", "档期", "有没有货", "还有几台", "可租"])
+    wants_group_buy = any(k in q_low for k in ["团租", "团购", "展会", "剧组", "批量", "企业采购", "报价", "专票", "对公", "月结"])
     qty_match = _BULK_QTY_RE.search(user_query)
-    bulk_qty = int(qty_match.group(1)) if qty_match else (50 if wants_group_buy else 0)
+    bulk_qty = int(qty_match.group(1)) if qty_match else (10 if wants_group_buy else 0)
 
     # Context-aware location detection (supports browser GPS auth + multi-turn follow-up!)
     gps_match = _GPS_RE.search(user_query)
@@ -310,7 +335,7 @@ def run_agent_turn(
                 "type": "location_request_card",
                 "data": {
                     "title": "授权获取您的当前位置",
-                    "desc": "授权后我将通过高德地图为您实时测算最近轻棉语门店的距离、骑行时长与 1 小时闪送资格。",
+                    "desc": "授权后我将通过高德地图为您实时测算最近深域租机取还门店的距离、骑行时长与 2 小时闪送资格。",
                 },
             }
         )
@@ -365,21 +390,21 @@ def run_agent_turn(
             check_steps.append(f"直营门店实时库存核验完成（{inventory_data['count']} 家门店）")
             ui_cards.append({"type": "inventory_card", "data": inventory_data})
 
-    # 3d. Enterprise Group-Buy High-Intent Handoff Card (OKKI 4/4 style)
+    # 3d. Enterprise / Crew Bulk Rental High-Intent Handoff Card
     if wants_group_buy and not order_data:
-        lead_sku = sku or "QMY-HOOD02"
-        prod_name, unit_price = _SKU_UNIT_PRICE.get(lead_sku, ("新疆长绒棉加绒连帽卫衣", 269.0))
-        eff_qty = max(20, bulk_qty)
-        discount = 0.75 if eff_qty >= 100 else (0.82 if eff_qty >= 50 else 0.88)
-        discount_label = "75 折（百件大单档）" if eff_qty >= 100 else ("82 折（50件团购档）" if eff_qty >= 50 else "88 折（20件起订档）")
-        est_amount = round(eff_qty * unit_price * discount, 2)
+        lead_sku = sku or "SY-MBP14"
+        prod_name, unit_price = _SKU_UNIT_PRICE.get(lead_sku, ("MacBook Pro 14 (M4 Pro 24G+1TB)", 109.0))
+        eff_qty = max(5, bulk_qty)
+        discount = 0.65 if eff_qty >= 30 else (0.75 if eff_qty >= 10 else 0.85)
+        discount_label = "65 折起（30台+驻场调试档）" if eff_qty >= 30 else ("75 折（10台+送备用机档）" if eff_qty >= 10 else "85 折（5台+团租档）")
+        est_amount = round(eff_qty * unit_price * 5 * discount, 2)
 
         tk_exec = execute_mcp_tool(
             "create_aftersales_ticket",
             {
                 "order_id": f"LEAD-{lead_sku}",
                 "ticket_type": "sales_lead",
-                "reason": f"企业团购高意向询盘：{prod_name} × {eff_qty} 件，预估金额 ¥{est_amount:,.0f}（{discount_label}）",
+                "reason": f"企业/剧组团租高意向询盘：{prod_name} × {eff_qty} 台，5天预估租金 ¥{est_amount:,.0f}（{discount_label}）",
                 "amount_usd": est_amount,
                 "priority": "HIGH",
             },
@@ -387,26 +412,26 @@ def run_agent_turn(
         tool_calls_log.append(tk_exec)
         if tk_exec["ok"] and tk_exec["result"].get("created"):
             ticket_data = tk_exec["result"]["ticket"]
-            check_steps.append("企业团购阶梯价与刺绣定制政策匹配完成")
-            check_steps.append("4/4 高意向团购交付单已生成，自动推送大客户经理")
+            check_steps.append("企业/剧组团租阶梯价与备机保障政策匹配完成")
+            check_steps.append("4/4 高意向团租交付单已生成，自动推送大客户经理")
             handoff_data = {
                 "ticket_id": ticket_data["ticket_id"],
                 "status": ticket_data["status"],
                 "mode": "sales_lead",
-                "title": "高意向团购交付卡片",
+                "title": "企业团租交付卡片",
                 "badge": "4/4 项已确认",
-                "stamp": "交付高意向客户",
-                "channel": "企业团购询盘 · 自动转人工",
-                "owner": "大客户经理 · 周婷",
+                "stamp": "交付企业大单",
+                "channel": "企业团租询盘 · 自动转人工",
+                "owner": "企业客户经理 · 陈经理",
                 "amount_cny": est_amount,
                 "fields": [
-                    {"label": "意向款式", "value": prod_name},
-                    {"label": "团购数量", "value": f"{eff_qty} 件（{discount_label}）"},
-                    {"label": "增值权益", "value": "免费企业 Logo 刺绣 + 13% 增值税专票"},
-                    {"label": "预估总额", "value": f"¥{est_amount:,.0f}（现货 24h 发 / 定制 5-7 天）"},
+                    {"label": "意向机型", "value": prod_name},
+                    {"label": "租借台数", "value": f"{eff_qty} 台（{discount_label}）"},
+                    {"label": "增值权益", "value": "赠送10%备用机 + 企业授信免押 + 6%租赁专票"},
+                    {"label": "5天预估租金", "value": f"¥{est_amount:,.0f}（同城专车送达）"},
                 ],
-                "summary": f"企业客户咨询 {eff_qty} 件 {prod_name} 团购及 Logo 定制，已达到高意向大单转人工标准。",
-                "recommendation": f"优先发送正式团购报价单（按 {discount_label} 核算 ¥{est_amount:,.0f}，含免费企业 Logo 刺绣与专票），并安排顺丰免费寄送 3 件样衣试穿。",
+                "summary": f"企业客户咨询 {eff_qty} 台 {prod_name} 批量租借及对公专票，已达到高意向大单转人工标准。",
+                "recommendation": f"30 分钟内发送正式 PDF 报价单（按 {discount_label} 核算 5 天约 ¥{est_amount:,.0f}，含 10% 免费备用机与 6% 专票），同步确认企业免押授信与锁档。",
                 "cta_label": "接管并发送报价",
             }
             ui_cards.append({"type": "handoff_card", "data": handoff_data})
@@ -451,11 +476,11 @@ def run_agent_turn(
                     "fields": [
                         {"label": "关联订单", "value": f"{order_data['order_id']} ({order_data['channel']})"},
                         {"label": "购买商品", "value": order_data["product_name"]},
-                        {"label": "涉及金额", "value": f"¥{order_data['amount_cny']:.0f}（超 ¥300 审批线）" if t_type == "refund" else f"¥{order_data['amount_cny']:.0f}"},
-                        {"label": "处理类型", "value": {"refund": "大额退款审批", "address_change": "发货后拦截改址", "escalation": "高危客诉升级"}.get(t_type, t_type)},
+                        {"label": "涉及金额", "value": f"¥{order_data['amount_cny']:.0f}（超审批红线）" if t_type == "refund" else f"¥{order_data['amount_cny']:.0f}"},
+                        {"label": "处理类型", "value": {"refund": "大额退租/退款审批", "address_change": "发货后拦截改址", "escalation": "高危客诉升级"}.get(t_type, t_type)},
                     ],
-                    "summary": f"已核验订单 {order_data['order_id']} 真实状态，因触发风控红线已自动挂起等待店长确认。",
-                    "recommendation": "核实商品吊牌或物流状态无误后点击「同意并执行」，系统将自动完成数据库更新并通知客户。",
+                    "summary": f"已核验租赁订单 {order_data['order_id']} 真实状态，因触发风控红线已自动挂起等待主管确认。",
+                    "recommendation": "核实设备物流或验机状态无误后点击「同意并执行」，系统将自动完成订单状态回写并通知租客。",
                     "cta_label": "店长批准并执行",
                 }
                 ui_cards.append({"type": "hitl_approval_card", "data": enriched_hitl})
@@ -536,8 +561,8 @@ def run_agent_turn(
     if should_refuse:
         latency_ms = int((time.perf_counter() - t0) * 1000)
         reply = (
-            "抱歉，这个问题超出了轻棉语服饰咨询与门店服务的范围，为避免给您不准确的答复，我暂无法直接回答。\n\n"
-            "您可以问我尺码怎么选、羊绒/真丝怎么洗护、您所在位置能否同城 1 小时闪送，或者发我订单号帮您查物流和办理退换货。"
+            "抱歉，这个问题超出了深域租机的数码影像租赁与售后服务范围，为避免给您不准确的答复，我暂无法直接回答。\n\n"
+            "您可以问我器材怎么选（演唱会/旅拍/航拍/办公）、芝麻信用免押与安心保规则、您所在位置能否同城 2 小时闪送，或者发我订单号帮您查物流和办理续租/退租。"
         )
         router.record_usage(session_id, "rag-refusal-guard", "local_mock", active_skill.name if active_skill else "", 0, 0, 0.0, latency_ms)
         res = AgentTurnResult(
@@ -565,10 +590,10 @@ def run_agent_turn(
     # 5. Tiered Live LLM Routing WITH FULL MULTI-TURN CONTEXT (history!)
     tier = "strong" if (has_business_hit and (ticket_data or handoff_data or amap_data or guard.sentiment == "ANGRY_ESCALATION")) else "fast"
     system_parts = [
-        "你是国内品质服饰品牌「轻棉语」的真人专属服务顾问「林小夏」。",
-        "说话风格：温暖、自然、专业、简洁（2-4 句话说清重点），像真实的资深门店顾问一样陪客户聊天。",
-        "我们门店在售主力单品：双面羊绒中长款大衣(¥899)、新疆长绒棉加绒连帽卫衣(¥269)、重磅真丝垂感衬衫(¥399)、高腰直筒微弹牛仔裤(¥229)、轻盈90白鸭绒短款羽绒服(¥699)、内蒙古纯羊绒礼盒围巾(¥329)、美利奴羊毛打底衫(¥299)、英伦防风风衣(¥599)。直营门店：深圳海岸城旗舰店、深圳万象天地店、广州天环广场店、杭州湖滨银泰店。",
-        "重要前台规范：1) 严禁把内部 SOP 原文、Markdown 表格源码、『根据品牌规范』『[来源: xxx]』或『客服应...』这类内部后台话术直接照搬给客户！请全部转化成对顾客说的自然人话；2) 订单、距离、天气、库存必须严格以工具返回为准，绝不编造；3) 若客户未提供订单号/尺码/位置，自然引导补充或点击定位授权卡片；4) 若知识库未直接命中，按门店顾问身份灵活解答或推荐，不生硬拒绝。",
+        "你是国内数码影像同城租赁品牌「深域租机」的真人专属器材顾问「林小夏」。",
+        "说话风格：专业、热情、简洁（2-4 句话说清重点），像真实的资深影像器材店顾问一样陪租客沟通。",
+        "我们门店在租主力机型：大疆 Pocket 3(¥55/天)、索尼 A7M4(¥158/天)、富士 X100VI(¥119/天)、三星 S24 Ultra 演唱会神器(¥79/天)、大疆 Air 3S 无人机(¥138/天)、MacBook Pro 14 M4 Pro(¥109/天)、适马 24-70 F2.8 索尼E口(¥68/天)、大疆 RS4 Pro 稳定器(¥65/天)、iPad Pro 13(¥75/天)、PS5 Pro(¥69/天)、极米 4K 投影仪(¥59/天)、Meta Quest 3(¥72/天)。直营取还门店：深圳海岸城体验店、深圳万象天地取还点、广州天环广场店、杭州湖滨银泰店。",
+        "重要前台规范：1) 严禁把内部 SOP 原文、Markdown 表格源码、『根据品牌规范』『[来源: xxx]』或『客服应...』这类内部后台话术直接照搬给客户！请全部转化成对租客说的自然人话；2) 订单、距离、天气、库存必须严格以工具返回为准，绝不编造；3) 若客户未提供订单号/机型/位置，自然引导补充或点击定位授权卡片；4) 若知识库未直接命中，按资深器材顾问身份灵活解答推荐，不生硬拒绝。",
     ]
     if active_skill:
         system_parts.append(f"\n【当前激活服务规则：{active_skill.title}】\n{active_skill.body}")

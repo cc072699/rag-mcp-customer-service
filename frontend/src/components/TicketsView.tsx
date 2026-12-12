@@ -16,12 +16,12 @@ const STATUS_META: Record<string, { text: string; dot: string; cls: string }> = 
 }
 
 const TYPE_LABEL: Record<string, string> = {
-  refund: '退款申请',
-  replacement: '换货 / 换尺码',
+  refund: '退租 / 退款申请',
+  replacement: '配件补发 / 换机',
   address_change: '修改收货地址',
-  logistics_exception: '配送异常',
-  escalation: '客诉升级',
-  sales_lead: '企业团购大单',
+  logistics_exception: '闪送 / 物流异常',
+  escalation: '客诉 / 定损复核',
+  sales_lead: '企业团租大单',
 }
 
 export function TicketsView({ refreshSignal }: Props) {
@@ -86,7 +86,7 @@ export function TicketsView({ refreshSignal }: Props) {
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
           <div className="text-[12px] text-[#86909c]">待店长审批</div>
           <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#d25f00]">{pendingApproval}</div>
-          <div className="mt-1.5 text-[11px] text-[#86909c]">超 ¥300 退款与改址自动挂起</div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">超 ¥500 退租与改址自动挂起</div>
         </div>
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
           <div className="text-[12px] text-[#86909c]">跟进处理中</div>

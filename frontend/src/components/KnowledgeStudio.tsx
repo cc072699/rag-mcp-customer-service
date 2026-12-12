@@ -22,7 +22,7 @@ export function KnowledgeStudio() {
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
   const [chunks, setChunks] = useState<any[]>([])
   const [stats, setStats] = useState<any>(null)
-  const [searchQuery, setSearchQuery] = useState('双面羊绒大衣可以机洗吗，身高165体重112斤选什么码？')
+  const [searchQuery, setSearchQuery] = useState('演唱会租三星S24U好用吗，芝麻信用多少分可以免押金？')
   const [searchResult, setSearchResult] = useState<any | null>(null)
   const [feishuInfo, setFeishuInfo] = useState<any | null>(null)
   const [syncingFeishu, setSyncingFeishu] = useState(false)

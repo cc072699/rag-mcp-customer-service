@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "ShopPulse AI 智能客服工作台"
+    app_name: str = "深域租机 · 数码影像同城租赁智能客服平台"
     app_env: str = "development"
     host: str = "0.0.0.0"
     port: int = 8000
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     daily_token_budget: int = 200_000
     rate_limit_per_minute: int = 30
     rag_confidence_threshold: float = 0.21
-    hitl_refund_threshold_cny: float = 300.0
+    hitl_refund_threshold_cny: float = 500.0
 
     # Amap Official MCP (Streamable HTTP: https://mcp.amap.com/mcp?key=...)
     amap_api_key: str = ""

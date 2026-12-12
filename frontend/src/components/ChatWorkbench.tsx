@@ -12,28 +12,28 @@ interface SavedSession {
   updated_at: string
 }
 
-const STORAGE_ACTIVE_KEY = 'qmy_active_session_id'
+const STORAGE_ACTIVE_KEY = 'sy_active_session_id'
 
 const STARTER_QUESTIONS = [
   {
-    label: '深圳南山同城闪送 + 实时天气',
-    text: '我在深圳南山科技园，想买那件驼色双面羊绒大衣，能同城闪送吗？大概多久送到？顺便看看深圳今天天气冷不冷。',
+    label: '深圳南山同城闪送 Pocket 3 + 天气',
+    text: '我在深圳南山科技园，想租一台大疆 Pocket 3 全能套装，能同城 2 小时闪送吗？顺便看下今天天气适不适合外拍。',
   },
   {
-    label: '查订单闪送超时补偿',
-    text: '帮我查一下订单 QM-20261208-8841 同城闪送怎么还没到？超时了有补偿吗？',
+    label: '查租机闪送超时赔付',
+    text: '帮我查一下订单 SY-20261210-8841 的 Pocket 3 闪送怎么还没到？超时有补偿吗？',
   },
   {
-    label: '大衣偏大申请全额退款',
-    text: '订单 QM-20261206-7720 的双面羊绒大衣试穿偏大了，我要申请全额退款！',
+    label: '微单大额退租人工审批',
+    text: '订单 SY-20261208-7720 的索尼 A7M4 拍摄改期了，我要申请提前退租并退还 ¥780！',
   },
   {
-    label: '企业年会 60 件卫衣团购',
-    text: '我们公司年会想团购 60 件新疆长绒棉加绒卫衣，需要胸口刺绣公司 Logo 并开增值税专票，麻烦报个团购价。',
+    label: '企业展会 12 台 MacBook 团租',
+    text: '我们公司展会想批量租借 12 台 MacBook Pro 14，需要开 6% 增值税专票并配备用机，麻烦报个团租价。',
   },
   {
-    label: '尺码推荐与羊绒洗护',
-    text: '我身高 165cm 体重 112 斤，双面羊绒大衣建议选什么尺码？平时可以机洗吗？',
+    label: '演唱会租机推荐与安心保',
+    text: '周末去看演唱会租三星 S24 Ultra 好用吗？芝麻信用免押要多少分，买了安心保摔了怎么赔？',
   },
 ]
 
@@ -289,7 +289,7 @@ export function ChatWorkbench() {
                   在线服务中
                 </span>
               </div>
-              <div className="text-[13px] text-gray-500">轻棉语品质服饰 · 专属穿搭与售后顾问</div>
+              <div className="text-[13px] text-gray-500">深域租机 · 数码影像专属顾问</div>
             </div>
           </div>
         </header>
@@ -308,7 +308,7 @@ export function ChatWorkbench() {
                 />
                 <h1 className="mt-4 text-xl font-semibold text-gray-900">您好，我是您的专属顾问林小夏</h1>
                 <p className="mt-2 text-[15px] leading-relaxed text-gray-500">
-                  请问有什么可以帮您？我可以为您查附近门店 1 小时闪送与天气穿搭、查订单进度、推荐尺码或办理 7 天无理由退换。
+                  请问有什么可以帮您？我可以为您推荐演唱会/旅拍/办公器材、测算附近门店 2 小时闪送与天气拍摄建议、查租机订单或解答芝麻免押与安心保规则。
                 </p>
 
                 <div className="mt-6 flex flex-wrap justify-center gap-2.5">

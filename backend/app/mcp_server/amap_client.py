@@ -14,7 +14,7 @@ from backend.app.core.config import get_settings
 STORES: list[dict[str, Any]] = [
     {
         "store_id": "SZ-COAST",
-        "name": "轻棉语 · 深圳海岸城旗舰店",
+        "name": "深域租机 · 深圳海岸城体验店",
         "city": "深圳市",
         "address": "深圳市南山区文心五路33号海岸城购物中心2F",
         "lng": 113.9369,
@@ -22,7 +22,7 @@ STORES: list[dict[str, Any]] = [
     },
     {
         "store_id": "SZ-MIXC",
-        "name": "轻棉语 · 深圳万象天地店",
+        "name": "深域租机 · 深圳万象天地取还点",
         "city": "深圳市",
         "address": "深圳市南山区深南大道9668号万象天地NL218",
         "lng": 113.9553,
@@ -30,7 +30,7 @@ STORES: list[dict[str, Any]] = [
     },
     {
         "store_id": "GZ-PARC",
-        "name": "轻棉语 · 广州天环广场店",
+        "name": "深域租机 · 广州天环广场店",
         "city": "广州市",
         "address": "广州市天河区天河路218号天环广场B1",
         "lng": 113.3266,
@@ -38,7 +38,7 @@ STORES: list[dict[str, Any]] = [
     },
     {
         "store_id": "HZ-IN77",
-        "name": "轻棉语 · 杭州湖滨银泰店",
+        "name": "深域租机 · 杭州湖滨银泰店",
         "city": "杭州市",
         "address": "杭州市上城区延安路258号湖滨银泰in77 C区",
         "lng": 120.1631,
@@ -74,9 +74,9 @@ _FALLBACK_PLACES: dict[str, dict[str, Any]] = {
 }
 
 _FALLBACK_WEATHER: dict[str, dict[str, str]] = {
-    "深圳市": {"weather": "多云转小雨", "temp": "15°C ~ 21°C", "wind": "东北风 3级", "tip": "早晚微凉且有阵雨，适合穿加绒卫衣或轻薄羊绒外套，同城闪送将免费加套防雨袋"},
-    "广州市": {"weather": "多云", "temp": "14°C ~ 22°C", "wind": "北风 2级", "tip": "昼夜温差约 8°C，建议真丝衬衫叠穿羊绒大衣"},
-    "杭州市": {"weather": "阴天降温", "temp": "6°C ~ 12°C", "wind": "北风 3-4级", "tip": "气温较低，强烈推荐双面羊绒大衣保暖"},
+    "深圳市": {"weather": "多云转小雨", "temp": "15°C ~ 21°C", "wind": "东北风 3级", "tip": "今日偶有阵雨，同城闪送将免费加套防震防水袋，外拍建议做好相机防潮，无人机注意风速"},
+    "广州市": {"weather": "多云", "temp": "14°C ~ 22°C", "wind": "北风 2级", "tip": "光线柔和非常适合户外 Vlog 与人像拍摄，大疆 Pocket 3 与富士 X100VI 出片率极高"},
+    "杭州市": {"weather": "阴天降温", "temp": "6°C ~ 12°C", "wind": "北风 3-4级", "tip": "低温环境下锂电池续航会略降 10%，外拍建议随身带好标配的备用电池"},
 }
 
 # 30-min cache to protect user's free Amap quota
@@ -297,20 +297,20 @@ def query_amap_delivery_and_weather(
 
     # Delivery eligibility & fee
     if distance_km <= 5.0:
-        delivery_mode = "同城 1 小时闪送"
+        delivery_mode = "同城 2 小时闪送"
         delivery_fee = 0
-        eta_minutes = min(55, ride_minutes + 20)
-        fee_note = "5 公里内满 ¥199 免配送费"
+        eta_minutes = min(65, ride_minutes + 25)
+        fee_note = "5 公里内满 ¥99 免闪送费"
     elif distance_km <= 12.0:
-        delivery_mode = "同城达专送"
-        delivery_fee = 12
-        eta_minutes = min(90, ride_minutes + 25)
-        fee_note = "5-12 公里同城专送运费 ¥12"
+        delivery_mode = "同城专车闪送"
+        delivery_fee = 25
+        eta_minutes = min(95, ride_minutes + 30)
+        fee_note = "5-12 公里跨区闪送费 ¥25"
     else:
-        delivery_mode = "顺丰次日达（包邮）"
+        delivery_mode = "顺丰特快包邮（3天起）"
         delivery_fee = 0
         eta_minutes = 0
-        fee_note = "超出 12 公里同城圈，自动切换顺丰包邮次日达"
+        fee_note = "超出 12 公里同城圈，顺丰提前 1 天送达且在途免租金"
 
     # 3. Weather query (Live Amap MCP -> Free Open-Meteo Real-Time Weather -> fallback)
     weather_info = _FALLBACK_WEATHER.get(resolved_city, _FALLBACK_WEATHER["深圳市"]).copy()
@@ -366,12 +366,12 @@ def query_amap_delivery_and_weather(
                     tmax = daily.get("temperature_2m_max", [cur.get("temperature_2m", 22)])[0]
                     temp_str = f"{round(tmin)}°C ~ {round(tmax)}°C（当前 {round(cur.get('temperature_2m', tmax))}°C）"
                     tip = (
-                        f"今日{w_text}，同城闪送将免费加套防雨袋，出门建议搭配防风羊绒大衣"
+                        f"今日{w_text}，同城闪送将免费加套防震防水袋，外拍请留意相机防潮与无人机限飞风速"
                         if "雨" in w_text
                         else (
-                            f"今日气温偏低（{temp_str}），非常适合穿双面羊绒大衣或羽绒服保暖"
-                            if tmax <= 16
-                            else f"今日{w_text}（{temp_str}），早晚微凉适合加绒卫衣或真丝衬衫叠穿外套"
+                            f"今日气温偏低（{temp_str}），户外拍摄建议将备用电池贴身保暖以延长续航"
+                            if tmax <= 14
+                            else f"今日{w_text}（{temp_str}），光线与能见度良好，非常适合户外 Vlog、航拍或演唱会记录"
                         )
                     )
                     weather_info = {"weather": w_text, "temp": temp_str, "wind": "实况天气", "tip": tip}

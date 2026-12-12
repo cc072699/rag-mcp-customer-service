@@ -61,14 +61,14 @@ export function ProductsAdminView() {
       {/* KPI Strip */}
       <div className="mb-4 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-          <div className="text-[12px] text-[#86909c]">在售服饰 SKU</div>
+          <div className="text-[12px] text-[#86909c]">在租器材 SKU</div>
           <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">{products.length}</div>
           <div className="mt-1.5 text-[11px] text-[#86909c]">覆盖 {categories.length} 个主营品类</div>
         </div>
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-          <div className="text-[12px] text-[#86909c]">全国门店现货总量</div>
+          <div className="text-[12px] text-[#86909c]">全国门店可租台数</div>
           <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">
-            {totalStock.toLocaleString()} <span className="text-[13px] font-normal text-[#86909c]">件</span>
+            {totalStock.toLocaleString()} <span className="text-[13px] font-normal text-[#86909c]">台</span>
           </div>
           <div className="mt-1.5 text-[11px] text-[#86909c]">深圳 / 广州 / 杭州 4 家直营门店</div>
         </div>
@@ -146,11 +146,11 @@ export function ProductsAdminView() {
             <thead>
               <tr className="border-b border-[#e5e6eb] bg-[#f7f8fa] text-[12px] text-[#4e5969]">
                 <th className="w-8 px-3 py-2.5" />
-                <th className="px-3 py-2.5 font-medium">商品信息</th>
-                <th className="px-4 py-2.5 font-medium">品类 / 尺码</th>
-                <th className="px-4 py-2.5 text-right font-medium">吊牌价 / 会员价</th>
-                <th className="px-4 py-2.5 text-right font-medium">月销量</th>
-                <th className="px-4 py-2.5 text-right font-medium">全国现货</th>
+                <th className="px-3 py-2.5 font-medium">器材信息</th>
+                <th className="px-4 py-2.5 font-medium">类目 / 标配配件</th>
+                <th className="px-4 py-2.5 text-right font-medium">日租价 / 周租日均</th>
+                <th className="px-4 py-2.5 text-right font-medium">月租单量</th>
+                <th className="px-4 py-2.5 text-right font-medium">可租台数</th>
                 <th className="px-4 py-2.5 text-right font-medium">门店调拨</th>
               </tr>
             </thead>
@@ -192,8 +192,8 @@ export function ProductsAdminView() {
                         <div className="mt-0.5 text-[11px] text-[#86909c]">{p.sizes}</div>
                       </td>
                       <td className="tabular-nums px-4 py-3 text-right">
-                        <div className="font-medium text-[#1d2129]">¥{Number(p.tag_price_cny).toFixed(0)}</div>
-                        <div className="mt-0.5 text-[11px] text-[#d25f00]">黑金 ¥{Number(p.member_price_cny).toFixed(0)}</div>
+                        <div className="font-medium text-[#1d2129]">¥{Number(p.tag_price_cny).toFixed(0)}/天</div>
+                        <div className="mt-0.5 text-[11px] text-[#d25f00]">周租 ¥{Number(p.member_price_cny).toFixed(0)}/天</div>
                       </td>
                       <td className="tabular-nums px-4 py-3 text-right text-[#4e5969]">{p.monthly_sales}</td>
                       <td className="tabular-nums px-4 py-3 text-right">
