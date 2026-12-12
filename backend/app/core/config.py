@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     feishu_app_id: str = ""
     feishu_app_secret: str = ""
     feishu_wiki_space_id: str = ""
+    feishu_bitable_base_token: str = ""
+    feishu_bitable_table_id: str = ""
+    feishu_bitable_url: str = ""
     feishu_webhook_url: str = ""
 
     @property

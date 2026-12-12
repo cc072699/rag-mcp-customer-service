@@ -213,4 +213,21 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  bitableStatus: () => req<any>('/api/integrations/bitable/status'),
+  bitableSync: () => req<any>('/api/integrations/bitable/sync', { method: 'POST' }),
+  listRemoteMcp: () => req<{ servers: any[] }>('/api/mcp/remote/servers'),
+  registerRemoteMcp: (payload: { name: string; url: string; description?: string; api_token?: string }) =>
+    req<any>('/api/mcp/remote/servers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  deleteRemoteMcp: (name: string) =>
+    req<any>(`/api/mcp/remote/servers/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  callRemoteMcp: (serverName: string, toolName: string, args: Record<string, any>) =>
+    req<any>('/api/mcp/remote/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ server_name: serverName, tool_name: toolName, arguments: args }),
+    }),
 }

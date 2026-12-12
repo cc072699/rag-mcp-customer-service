@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Search } from 'lucide-react'
+import { ExternalLink, RefreshCw, Search, Table2 } from 'lucide-react'
 import { api } from '../api'
 import type { TicketItem } from '../types'
 
@@ -30,14 +30,27 @@ export function TicketsView({ refreshSignal }: Props) {
   const [kw, setKw] = useState('')
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [bitable, setBitable] = useState<any>(null)
+  const [syncingBitable, setSyncingBitable] = useState(false)
 
   const load = async () => {
     setLoading(true)
     try {
-      const res = await api.listTickets()
+      const [res, bt] = await Promise.all([api.listTickets(), api.bitableStatus()])
       setTickets(res.tickets)
+      setBitable(bt)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleBitableSync = async () => {
+    setSyncingBitable(true)
+    try {
+      const res = await api.bitableSync()
+      notify(res.message || `已同步 ${res.synced} 条工单至飞书多维表格`)
+    } finally {
+      setSyncingBitable(false)
     }
   }
 
@@ -153,6 +166,24 @@ export function TicketsView({ refreshSignal }: Props) {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> 刷新
             </button>
+            <button
+              disabled={syncingBitable || !bitable?.configured}
+              onClick={handleBitableSync}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#3370FF] px-3 text-[12px] font-medium text-white hover:bg-[#245BDB] disabled:opacity-50"
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              {syncingBitable ? '同步中…' : '同步飞书多维表格'}
+            </button>
+            {bitable?.url && (
+              <a
+                href={bitable.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#e5e6eb] bg-white px-2.5 text-[12px] text-[#3370FF] hover:border-[#3370FF]"
+              >
+                打开台账 <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         </div>
 

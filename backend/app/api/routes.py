@@ -1159,3 +1159,84 @@ def save_embedding_config(req: EmbeddingConfigRequest):
         "embedding": get_active_embedding_info(),
         "reindex": reindex_res,
     }
+
+
+# ---------- Feishu Bitable Sync & Dynamic Remote MCP Registry ----------
+class RemoteMcpRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    url: str = Field(..., min_length=8, max_length=512)
+    description: str = ""
+    api_token: str = ""
+
+
+class RemoteMcpProbeRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=512)
+    api_token: str = ""
+
+
+class RemoteMcpCallRequest(BaseModel):
+    server_name: str
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/integrations/bitable/status")
+def feishu_bitable_status():
+    from backend.app.mcp_server.feishu_bitable import get_bitable_status
+
+    return get_bitable_status()
+
+
+@router.post("/integrations/bitable/sync")
+def feishu_bitable_sync():
+    from backend.app.mcp_server.feishu_bitable import sync_all_tickets_to_bitable
+
+    ensure_seeded()
+    return sync_all_tickets_to_bitable()
+
+
+@router.get("/mcp/remote/servers")
+def get_remote_mcp_servers():
+    from backend.app.mcp_server.remote_client import list_remote_mcp_servers
+
+    servers = [
+        {k: v for k, v in s.items() if k != "api_token"}
+        for s in list_remote_mcp_servers()
+    ]
+    return {"servers": servers}
+
+
+@router.post("/mcp/remote/probe")
+def probe_remote_mcp_endpoint(req: RemoteMcpProbeRequest):
+    from backend.app.mcp_server.remote_client import probe_remote_mcp
+
+    return probe_remote_mcp(req.url, api_token=req.api_token)
+
+
+@router.post("/mcp/remote/servers")
+def add_remote_mcp_server(req: RemoteMcpRegisterRequest):
+    from backend.app.mcp_server.remote_client import register_remote_mcp_server
+
+    return register_remote_mcp_server(
+        name=req.name,
+        url=req.url,
+        description=req.description,
+        api_token=req.api_token,
+    )
+
+
+@router.delete("/mcp/remote/servers/{server_name}")
+def remove_remote_mcp_server(server_name: str):
+    from backend.app.mcp_server.remote_client import delete_remote_mcp_server
+
+    ok = delete_remote_mcp_server(server_name)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该外部 MCP 服务")
+    return {"ok": True, "deleted": server_name}
+
+
+@router.post("/mcp/remote/call")
+def invoke_remote_mcp_tool(req: RemoteMcpCallRequest):
+    from backend.app.mcp_server.remote_client import call_remote_mcp_tool
+
+    return call_remote_mcp_tool(req.server_name, req.tool_name, req.arguments)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Copy, Play } from 'lucide-react'
+import { Copy, Play, Plus, Trash2 } from 'lucide-react'
 import { api } from '../api'
 
 const CAT_LABELS: Record<string, string> = {
@@ -33,18 +33,52 @@ export function McpEvalView() {
   const [amapKeyInput, setAmapKeyInput] = useState('')
   const [savingAmap, setSavingAmap] = useState(false)
   const [amapMsg, setAmapMsg] = useState<string | null>(null)
+  const [remoteServers, setRemoteServers] = useState<any[]>([])
+  const [rmName, setRmName] = useState('')
+  const [rmUrl, setRmUrl] = useState('')
+  const [rmToken, setRmToken] = useState('')
+  const [addingRm, setAddingRm] = useState(false)
+  const [rmMsg, setRmMsg] = useState<string | null>(null)
 
   const loadAll = async () => {
-    const [pol, rep, mcp, integ] = await Promise.all([
+    const [pol, rep, mcp, integ, rms] = await Promise.all([
       api.getAdminPolicy(),
       api.getEvalReport(),
       api.listMcpServers(),
       api.getIntegrations(),
+      api.listRemoteMcp(),
     ])
     if (pol.policy) setPolicy(pol.policy)
     setEvalReport(rep.has_report ? rep.report : null)
     setMcpInfo(mcp)
     setIntegrations(integ)
+    setRemoteServers(rms.servers || [])
+  }
+
+  const handleAddRemoteMcp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!rmName.trim() || !rmUrl.trim()) return
+    setAddingRm(true)
+    setRmMsg(null)
+    try {
+      const res = await api.registerRemoteMcp({ name: rmName.trim(), url: rmUrl.trim(), api_token: rmToken.trim() })
+      setRmName('')
+      setRmUrl('')
+      setRmToken('')
+      setRmMsg(
+        res.ok
+          ? `已挂载「${res.server.name}」并自动发现 ${res.server.tools?.length || 0} 个远程 MCP 工具`
+          : `已保存，但探测未连通：${res.error || '请检查 URL 与鉴权 Token'}`
+      )
+      setRemoteServers((await api.listRemoteMcp()).servers || [])
+    } finally {
+      setAddingRm(false)
+    }
+  }
+
+  const handleDeleteRemoteMcp = async (name: string) => {
+    await api.deleteRemoteMcp(name)
+    setRemoteServers((await api.listRemoteMcp()).servers || [])
   }
 
   useEffect(() => {
@@ -326,6 +360,86 @@ export function McpEvalView() {
                     {amapMsg}
                   </div>
                 )}
+              </div>
+
+              {/* Dynamic Remote MCP Hot-Plug Registry (ModelScope / Alipay / Tianyancha etc.) */}
+              <div className="space-y-3 rounded-md border border-[#e5e6eb] p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-medium text-[#1d2129]">外部 Hosted MCP 热插拔挂载（魔搭 / 支付宝 / 天眼查等）</span>
+                  <span className="text-[11px] text-[#86909c]">支持标准 Streamable HTTP / JSON-RPC</span>
+                </div>
+                <p className="text-[12px] text-[#86909c]">
+                  粘贴在魔搭 MCP 广场（modelscope.cn/mcp）或第三方平台生成的 Hosted MCP URL，点击挂载将自动执行 `tools/list` 协议探测并动态注册远程工具。
+                </p>
+                <form onSubmit={handleAddRemoteMcp} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <input
+                    value={rmName}
+                    onChange={(e) => setRmName(e.target.value)}
+                    placeholder="服务名称（如 alipay-mcp）"
+                    className="h-9 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-2.5 text-[12px] outline-none focus:border-[#165dff] focus:bg-white sm:col-span-3"
+                  />
+                  <input
+                    value={rmUrl}
+                    onChange={(e) => setRmUrl(e.target.value)}
+                    placeholder="https://.../mcp"
+                    className="h-9 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-2.5 font-mono text-[12px] outline-none focus:border-[#165dff] focus:bg-white sm:col-span-5"
+                  />
+                  <input
+                    type="password"
+                    value={rmToken}
+                    onChange={(e) => setRmToken(e.target.value)}
+                    placeholder="Bearer Token（可选）"
+                    className="h-9 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-2.5 font-mono text-[12px] outline-none focus:border-[#165dff] focus:bg-white sm:col-span-2"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingRm || !rmName.trim() || !rmUrl.trim()}
+                    className="inline-flex h-9 items-center justify-center gap-1 rounded-md bg-[#165dff] px-3 text-[12px] font-medium text-white hover:bg-[#0e42d2] disabled:opacity-50 sm:col-span-2"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> {addingRm ? '探测中' : '挂载'}
+                  </button>
+                </form>
+                {rmMsg && (
+                  <div className="rounded-md border border-[#bedaff] bg-[#e8f3ff] px-3 py-2 text-[12px] text-[#165dff]">
+                    {rmMsg}
+                  </div>
+                )}
+                {remoteServers.length > 0 && (
+                  <div className="divide-y divide-[#f0f1f5] rounded-md border border-[#e5e6eb]">
+                    {remoteServers.map((sv) => (
+                      <div key={sv.name} className="flex items-center justify-between px-3 py-2.5 text-[12px]">
+                        <div className="min-w-0 pr-2">
+                          <div className="flex items-center gap-2">
+                            <span className={`h-1.5 w-1.5 rounded-full ${sv.status === 'online' ? 'bg-[#00b42a]' : 'bg-[#ff7d00]'}`} />
+                            <span className="font-mono font-medium text-[#1d2129]">{sv.name}</span>
+                            <span className="text-[11px] text-[#86909c]">
+                              {sv.tools?.length || 0} 个工具 · {sv.latency_ms}ms
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[11px] text-[#86909c]">{sv.url}</div>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteRemoteMcp(sv.name)}
+                          className="rounded p-1 text-[#86909c] hover:bg-[#ffece8] hover:text-[#f53f3f]"
+                          title="移除"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Feishu IM Bot Bridge Quick Guide */}
+              <div className="rounded-md border border-[#e5e6eb] bg-[#fafbfc] p-4 text-[12px]">
+                <div className="font-medium text-[#1d2129]">飞书 IM 机器人长连接桥接（免公网 IP）</div>
+                <p className="mt-1 text-[#86909c]">
+                  直接复用本机已登录的 `lark-cli`，在终端运行以下命令即可让飞书机器人实时接入深域租机智能客服：
+                </p>
+                <pre className="mt-2 overflow-x-auto rounded border border-[#e5e6eb] bg-white px-3 py-2 font-mono text-[11px] text-[#4e5969]">
+                  python -m backend.app.integrations.feishu_bot
+                </pre>
               </div>
 
               {/* MCP Client Snippet */}
