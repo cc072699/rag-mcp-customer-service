@@ -52,7 +52,7 @@ export function CustomersAdminView() {
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
           <div className="text-[12px] text-[#86909c]">建档客户总数</div>
           <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">{customers.length}</div>
-          <div className="mt-1.5 text-[11px] text-[#86909c]">已同步尺码偏好与常用地址</div>
+          <div className="mt-1.5 text-[11px] text-[#86909c]">已同步芝麻免押资质与常用地址</div>
         </div>
         <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
           <div className="text-[12px] text-[#86909c]">黑金高价值会员</div>

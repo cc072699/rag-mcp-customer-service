@@ -621,7 +621,7 @@ def list_admin_orders():
                     "channel": o.channel,
                     "sku": o.sku,
                     "product_name": o.product_name,
-                    "image_url": prods[o.sku].image_url if o.sku in prods else "/images/product-coat.jpg",
+                    "image_url": prods[o.sku].image_url if o.sku in prods else "/images/gear-pocket3.jpg",
                     "quantity": o.quantity,
                     "amount_cny": o.amount_usd,
                     "status": o.status,
@@ -1107,7 +1107,7 @@ def save_embedding_config(req: EmbeddingConfigRequest):
     get_settings.cache_clear()
 
     # Probe embedding immediately and reindex all docs with the new embedding model
-    _, active_provider = embed_texts(["轻棉语服饰羊绒大衣洗护测试"])
+    _, active_provider = embed_texts(["深域租机相机租赁免押测试"])
     rag = get_rag_engine()
     reindex_res = rag.reindex_all()
     return {

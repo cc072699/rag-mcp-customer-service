@@ -146,7 +146,7 @@ def _run_evaluation_inner(save_report: bool = True) -> dict[str, Any]:
 
 if __name__ == "__main__":
     rep = run_evaluation(save_report=True)
-    print(f"=== ShopPulse Eval Report ({rep['generated_at']}) ===")
+    print(f"=== 深域租机 Eval Report ({rep['generated_at']}) ===")
     print(f"Overall: {rep['passed_cases']}/{rep['total_cases']} ({rep['overall_pass_rate']}%) | Avg Latency: {rep['avg_latency_ms']}ms")
     for cat, stats in rep["categories"].items():
         print(f"  - {cat:18s}: {stats['passed']}/{stats['total']} ({stats['pass_rate']}%)")

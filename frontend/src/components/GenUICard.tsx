@@ -12,10 +12,19 @@ interface Props {
 
 function getProductImage(sku?: string): string {
   const s = (sku || '').toUpperCase()
-  if (s.includes('HOOD') || s.includes('SCARF')) return '/images/product-hoodie.jpg'
-  if (s.includes('SHIRT')) return '/images/product-shirt.jpg'
-  if (s.includes('JEANS')) return '/images/product-jeans.jpg'
-  return '/images/product-coat.jpg'
+  if (s.includes('POCKET')) return '/images/gear-pocket3.jpg'
+  if (s.includes('A7M4')) return '/images/gear-a7m4.jpg'
+  if (s.includes('X100')) return '/images/gear-x100vi.jpg'
+  if (s.includes('S24')) return '/images/gear-s24u.jpg'
+  if (s.includes('AIR3')) return '/images/gear-air3s.jpg'
+  if (s.includes('MBP')) return '/images/gear-mbp14.jpg'
+  if (s.includes('SIGMA')) return '/images/gear-sigma2470.jpg'
+  if (s.includes('RS4')) return '/images/gear-rs4pro.jpg'
+  if (s.includes('IPAD')) return '/images/gear-ipad13.jpg'
+  if (s.includes('PS5')) return '/images/gear-ps5pro.jpg'
+  if (s.includes('XGIMI')) return '/images/gear-xgimi.jpg'
+  if (s.includes('QUEST')) return '/images/gear-quest3.jpg'
+  return '/images/gear-pocket3.jpg'
 }
 
 const ORDER_STATUS_CN: Record<string, string> = {
@@ -45,7 +54,7 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
           setLocating(false)
           const { latitude, longitude } = pos.coords
           onSendMessage?.(
-            `已授权当前定位 [GPS:${latitude.toFixed(5)},${longitude.toFixed(5)}]，帮我查最近的轻棉语门店距离和同城闪送时间`
+            `已授权当前定位 [GPS:${latitude.toFixed(5)},${longitude.toFixed(5)}]，帮我查最近的深域租机门店距离和同城闪送时间`
           )
         },
         () => {
@@ -224,7 +233,7 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
             <div className="text-[15px] font-semibold text-gray-900">
               {items[0]?.product_name || '门店现货情况'}
             </div>
-            <div className="text-[13px] text-gray-400">直营门店实时现货</div>
+            <div className="text-[13px] text-gray-400">直营门店实时可租档期</div>
           </div>
         </div>
         <div className="divide-y divide-gray-100">
@@ -235,7 +244,7 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
                 <span className="ml-2 text-[13px] text-gray-400">{it.restock_eta}</span>
               </div>
               <div className="flex items-center gap-3">
-                <span className="font-mono font-semibold text-gray-900">{it.available_qty} 件</span>
+                <span className="font-mono font-semibold text-gray-900">{it.available_qty} 台</span>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
                     it.stock_status === 'OUT_OF_STOCK'

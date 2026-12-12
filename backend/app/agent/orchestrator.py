@@ -242,7 +242,7 @@ def run_agent_turn(
         latency_ms = int((time.perf_counter() - t0) * 1000)
         reply = (
             "抱歉，这条消息触发了系统安全风控护栏（检测到越权操作或系统指令探测尝试），我无法执行。\n\n"
-            "您可以直接让我帮您查订单配送、测算高德同城闪送时长、查询门店尺码库存或办理 7 天无理由退换货。"
+            "您可以直接让我帮您查租赁订单、测算高德同城 2 小时闪送、查询门店可用档期或办理续租/退租。"
         )
         router.record_usage(session_id, "guardrail-shield", "local_mock", "security-guard", 0, 0, 0.0, latency_ms)
         res = AgentTurnResult(
@@ -450,7 +450,7 @@ def run_agent_turn(
             reason = f"高危客诉升级店长跟进：{user_query[:100]}"
         else:
             t_type = "replacement"
-            reason = f"7 天内免费换尺码/换新：{user_query[:100]}"
+            reason = f"配件补发/设备换机：{user_query[:100]}"
 
         tk_exec = execute_mcp_tool(
             "create_aftersales_ticket",
@@ -537,7 +537,7 @@ def run_agent_turn(
     rag_hits = rag_res.get("hits", [])
 
     if rag_confident:
-        check_steps.append(f"品牌政策与尺码洗护库匹配完成（命中 {len(rag_hits)} 条依据）")
+        check_steps.append(f"深域租机主知识库匹配完成（命中 {len(rag_hits)} 条依据）")
         for idx, h in enumerate(rag_hits[:3], start=1):
             citations.append(
                 {
@@ -615,7 +615,7 @@ def run_agent_turn(
         context_blocks.append(f"【团购交付方案】\n{handoff_data}")
     if rag_confident and rag_hits:
         kb_text = "\n\n".join(f"{h['citation']}\n{h['parent_content'][:600]}" for h in rag_hits[:2])
-        context_blocks.append(f"【品牌政策与尺码洗护依据】\n{kb_text}")
+        context_blocks.append(f"【深域租机知识库依据】\n{kb_text}")
 
     llm_messages: list[dict[str, Any]] = [{"role": "system", "content": "\n".join(system_parts)}]
     # Inject real multi-turn conversation history!

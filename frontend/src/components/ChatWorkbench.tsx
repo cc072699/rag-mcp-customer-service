@@ -203,11 +203,11 @@ export function ChatWorkbench() {
       <aside className="flex w-68 shrink-0 flex-col border-r border-gray-200/80 bg-white">
         <div className="flex items-center justify-between px-4 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white">
-              轻
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1D2129] text-sm font-bold text-white">
+              深
             </div>
             <div>
-              <div className="text-[15px] font-semibold text-gray-900">轻棉语客服</div>
+              <div className="text-[15px] font-semibold text-gray-900">深域租机客服</div>
               <div className="text-xs text-gray-400">7×24h 专属顾问</div>
             </div>
           </div>

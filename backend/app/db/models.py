@@ -34,13 +34,13 @@ class Product(Base):
 
     sku: Mapped[str] = mapped_column(String(32), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    category: Mapped[str] = mapped_column(String(32), nullable=False)  # 大衣外套, 卫衣针织, 衬衫上装, 裤装, 配饰
+    category: Mapped[str] = mapped_column(String(32), nullable=False)  # 影像Vlog, 专业相机, 演唱会租机, 航拍稳定, 办公算力, 影音娱乐
     color: Mapped[str] = mapped_column(String(32), default="")
-    sizes: Mapped[str] = mapped_column(String(64), default="S / M / L / XL")
+    sizes: Mapped[str] = mapped_column(String(64), default="")
     fabric: Mapped[str] = mapped_column(String(128), default="")
     tag_price_cny: Mapped[float] = mapped_column(Float, nullable=False)
     member_price_cny: Mapped[float] = mapped_column(Float, nullable=False)
-    image_url: Mapped[str] = mapped_column(String(128), default="/images/product-coat.jpg")
+    image_url: Mapped[str] = mapped_column(String(128), default="/images/gear-pocket3.jpg")
     monthly_sales: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
