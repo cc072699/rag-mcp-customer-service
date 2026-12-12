@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,8 +10,14 @@ from typing import Any
 from backend.app.agent.guardrails import run_input_guardrails
 from backend.app.agent.skills_loader import get_skills_registry
 from backend.app.core.llm_router import get_model_router
+from backend.app.core.takeover import (
+    enter_human_takeover,
+    get_takeover_state,
+    touch_takeover_activity,
+)
 from backend.app.db.models import ConversationLog
 from backend.app.db.session import get_db_session, init_db
+from backend.app.mcp_server.feishu_bitable import get_bitable_status, send_feishu_bot_alert
 from backend.app.mcp_server.registry import execute_mcp_tool
 from backend.app.rag.feishu_sync import send_feishu_hitl_webhook
 
@@ -119,6 +126,8 @@ class AgentTurnResult:
     trace: dict[str, Any] = field(default_factory=dict)
     blocked_injection: bool = False
     refused_low_confidence: bool = False
+    human_takeover: bool = False
+    takeover_state: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -131,6 +140,8 @@ class AgentTurnResult:
             "trace": self.trace,
             "blocked_injection": self.blocked_injection,
             "refused_low_confidence": self.refused_low_confidence,
+            "human_takeover": self.human_takeover,
+            "takeover_state": self.takeover_state,
         }
 
 
@@ -222,6 +233,25 @@ def _save_conversation_log(
         pass
 
 
+def _notify_feishu_human_request_async(session_id: str, customer_name: str, reason: str) -> None:
+    def _worker() -> None:
+        st = get_bitable_status()
+        send_feishu_bot_alert(
+            title=f"客户发起转人工服务 | {customer_name}",
+            lines=[
+                f"**会话编号**：`{session_id}`",
+                f"**客户留言**：{reason[:180] or '客户点击了转人工客服按钮'}",
+                "**自动超时**：若 3 分钟内无新消息将自动切回 AI 顾问",
+                "请登录运营后台【会话质检与人工接管】及时回复。",
+            ],
+            color="orange",
+            button_text="查看飞书工单台账" if st.get("url") else "",
+            button_url=st.get("url", ""),
+        )
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def run_agent_turn(
     user_query: str,
     session_id: str = "default-session",
@@ -231,6 +261,73 @@ def run_agent_turn(
     t0 = time.perf_counter()
     router = get_model_router()
     skills_reg = get_skills_registry()
+
+    # 0. Human Takeover Gate: if session is in active human takeover, keep AI completely silent!
+    tk = get_takeover_state(session_id, auto_expire=True)
+    if tk.get("active"):
+        tk = touch_takeover_activity(session_id)
+        res = AgentTurnResult(
+            session_id=session_id,
+            reply="",
+            sentiment="CALM",
+            sentiment_label="人工服务中",
+            human_takeover=True,
+            takeover_state=tk,
+            trace={
+                "model_used": "人工等待回复",
+                "tier": "human_takeover",
+                "active_skill": None,
+                "saved_prompt_tokens": 0,
+                "check_steps": ["会话处于人工接管状态，AI 自动回复已静音，等待坐席回复"],
+                "tool_calls": [],
+                "rag_confident": False,
+                "rag_max_confidence": 0.0,
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "cost_cny": 0.0,
+            },
+        )
+        _save_conversation_log(session_id, customer_name, user_query, res)
+        return res
+
+    # 0.5 Explicit customer handoff trigger ("转人工" / "找人工" / "人工客服")
+    stripped_q = user_query.strip()
+    if len(stripped_q) <= 28 and any(
+        k in stripped_q for k in ("转人工", "找人工", "要人工", "人工客服", "人工介入", "人工服务", "真人客服")
+    ):
+        tk = enter_human_takeover(
+            session_id,
+            started_by="customer",
+            customer_name=customer_name,
+            reason=stripped_q,
+            write_notice=False,
+        )
+        _notify_feishu_human_request_async(session_id, customer_name, stripped_q)
+        reply = (
+            "已为您转接人工客服，当前 AI 自动回复已暂停，请直接补充您的问题等待人工坐席回复～\n\n"
+            "（温馨提示：超过 3 分钟无新消息将自动切回 AI 智能顾问，您也可以随时点击上方「结束人工」自主关闭。）"
+        )
+        res = AgentTurnResult(
+            session_id=session_id,
+            reply=reply,
+            sentiment="CALM",
+            sentiment_label="人工接入中",
+            human_takeover=True,
+            takeover_state=tk,
+            trace={
+                "model_used": "系统提示",
+                "tier": "human_takeover",
+                "active_skill": None,
+                "saved_prompt_tokens": 0,
+                "check_steps": ["客户主动发起转人工，AI 已静音并推送坐席提醒"],
+                "tool_calls": [],
+                "rag_confident": True,
+                "rag_max_confidence": 1.0,
+                "latency_ms": int((time.perf_counter() - t0) * 1000),
+                "cost_cny": 0.0,
+            },
+        )
+        _save_conversation_log(session_id, customer_name, user_query, res)
+        return res
 
     tool_calls_log: list[dict[str, Any]] = []
     ui_cards: list[dict[str, Any]] = []

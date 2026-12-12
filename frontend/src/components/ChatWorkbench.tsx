@@ -1,9 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ExternalLink, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
+import { Camera, ExternalLink, Headphones, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
 import { api } from '../api'
-import type { ChatMessage } from '../types'
+import type { ChatMessage, TakeoverState } from '../types'
 import { GenUICard } from './GenUICard'
 import { RichText } from './RichText'
+
+function formatCountdown(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
 
 interface SavedSession {
   session_id: string
@@ -46,6 +53,8 @@ export function ChatWorkbench() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [takeover, setTakeover] = useState<TakeoverState | null>(null)
+  const [takeoverBusy, setTakeoverBusy] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalogItems, setCatalogItems] = useState<any[]>([])
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -65,8 +74,10 @@ export function ChatWorkbench() {
     try {
       const res = await api.getChatHistory(sid)
       setMessages(res.messages || [])
+      setTakeover(res.takeover || null)
     } catch {
       setMessages([])
+      setTakeover(null)
     } finally {
       setHistoryLoading(false)
     }
@@ -88,22 +99,67 @@ export function ChatWorkbench() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length])
 
-  // Real-time sync for Human Agent Takeover messages sent from /admin
+  // Real-time sync for Human Agent Takeover messages & 3-min auto-exit state
   useEffect(() => {
     if (!activeId || loading || historyLoading) return
+    const intervalMs = takeover?.active ? 2500 : 4000
     const timer = setInterval(async () => {
       try {
         const res = await api.getChatHistory(activeId)
         const remote = res.messages || []
-        if (remote.length > messages.length) {
+        if (remote.length !== messages.length) {
           setMessages(remote)
+        }
+        if (res.takeover) {
+          setTakeover(res.takeover)
         }
       } catch {
         // ignore transient poll error
       }
-    }, 4000)
+    }, intervalMs)
     return () => clearInterval(timer)
-  }, [activeId, loading, historyLoading, messages.length])
+  }, [activeId, loading, historyLoading, messages.length, takeover?.active])
+
+  // Smooth 1-second local countdown while in human takeover
+  useEffect(() => {
+    if (!takeover?.active) return
+    const tick = setInterval(() => {
+      setTakeover((prev) => {
+        if (!prev?.active) return prev
+        const nextSec = Math.max(0, (prev.remaining_seconds || 0) - 1)
+        return { ...prev, remaining_seconds: nextSec }
+      })
+    }, 1000)
+    return () => clearInterval(tick)
+  }, [takeover?.active])
+
+  const handleStartHuman = async () => {
+    if (!activeId || takeoverBusy) return
+    setTakeoverBusy(true)
+    try {
+      const res = await api.startHumanTakeover(activeId, 'customer', '客服主管', '在线顾客', '客户点击前台转人工按钮')
+      if (res.takeover) setTakeover(res.takeover)
+      const hist = await api.getChatHistory(activeId)
+      setMessages(hist.messages || [])
+      refreshSessions()
+    } finally {
+      setTakeoverBusy(false)
+    }
+  }
+
+  const handleStopHuman = async () => {
+    if (!activeId || takeoverBusy) return
+    setTakeoverBusy(true)
+    try {
+      const res = await api.stopHumanTakeover(activeId, 'customer', '在线顾客')
+      if (res.takeover) setTakeover(res.takeover)
+      const hist = await api.getChatHistory(activeId)
+      setMessages(hist.messages || [])
+      refreshSessions()
+    } finally {
+      setTakeoverBusy(false)
+    }
+  }
 
   const openCatalog = async () => {
     setCatalogOpen(true)
@@ -155,6 +211,31 @@ export function ChatWorkbench() {
       role: 'user',
       content: visibleUserText,
     }
+
+    // If session is already in human takeover mode, AI stays silent — only send customer message!
+    if (takeover?.active) {
+      setMessages((prev) => [...prev, userMsg])
+      try {
+        await api.chatStream(
+          query,
+          activeId,
+          [],
+          {
+            onDone: (payload) => {
+              if (payload.takeover_state) {
+                setTakeover(payload.takeover_state)
+              }
+              refreshSessions()
+            },
+          },
+          '在线顾客'
+        )
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+
     const assistantId = `a-${Date.now() + 1}`
     const placeholder: ChatMessage = {
       id: assistantId,
@@ -165,7 +246,10 @@ export function ChatWorkbench() {
       streaming: true,
     }
 
-    const history = messages.slice(-6).map((m) => ({ role: m.role, content: m.content }))
+    const history = messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }))
     setMessages((prev) => [...prev, userMsg, placeholder])
 
     try {
@@ -187,6 +271,14 @@ export function ChatWorkbench() {
             )
           },
           onDone: (payload) => {
+            if (payload.takeover_state) {
+              setTakeover(payload.takeover_state)
+            }
+            if (payload.human_takeover && !payload.reply) {
+              setMessages((prev) => prev.filter((m) => m.id !== assistantId))
+              refreshSessions()
+              return
+            }
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -324,14 +416,54 @@ export function ChatWorkbench() {
             </div>
           </div>
 
-          <button
-            onClick={openCatalog}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
-          >
-            <Camera className="h-4 w-4 text-blue-600" />
-            在租器材目录 (12)
-          </button>
+          <div className="flex items-center gap-2.5">
+            {takeover?.active ? (
+              <button
+                disabled={takeoverBusy}
+                onClick={handleStopHuman}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-[13px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                结束人工 · 切回 AI
+              </button>
+            ) : (
+              <button
+                disabled={takeoverBusy}
+                onClick={handleStartHuman}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
+              >
+                <Headphones className="h-4 w-4 text-emerald-600" />
+                转人工客服
+              </button>
+            )}
+            <button
+              onClick={openCatalog}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+            >
+              <Camera className="h-4 w-4 text-blue-600" />
+              在租器材目录 (12)
+            </button>
+          </div>
         </header>
+
+        {takeover?.active && (
+          <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50/90 px-7 py-2 text-[13px] text-emerald-900">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+              <span className="font-medium">人工客服服务中（AI 自动回复已暂停）</span>
+              <span className="tabular-nums rounded bg-white/80 px-2 py-0.5 font-mono text-xs text-emerald-700">
+                无新消息 {formatCountdown(takeover.remaining_seconds)} 后自动切回 AI
+              </span>
+            </div>
+            <button
+              disabled={takeoverBusy}
+              onClick={handleStopHuman}
+              className="text-xs font-medium text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+            >
+              自主关闭人工
+            </button>
+          </div>
+        )}
 
         {/* Conversation Feed */}
         <div className="flex-1 overflow-y-auto px-7 py-6">
@@ -365,7 +497,17 @@ export function ChatWorkbench() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-6">
-              {messages.map((msg, idx) => (
+              {messages.map((msg, idx) => {
+                if (msg.role === 'system' || msg.is_system) {
+                  return (
+                    <div key={msg.id} className="flex justify-center">
+                      <span className="rounded-full bg-gray-200/75 px-4 py-1.5 text-xs text-gray-600">
+                        {msg.content}
+                      </span>
+                    </div>
+                  )
+                }
+                return (
                 <div
                   key={msg.id}
                   className={`flex items-start gap-3.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
@@ -444,7 +586,8 @@ export function ChatWorkbench() {
                     </div>
                   )}
                 </div>
-              ))}
+                )
+              })}
               <div ref={bottomRef} />
             </div>
           )}

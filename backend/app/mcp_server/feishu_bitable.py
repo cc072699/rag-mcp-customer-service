@@ -5,8 +5,10 @@ import shutil
 import subprocess
 from typing import Any
 
+import httpx
+
 from backend.app.core.config import get_settings
-from backend.app.db.models import AfterSalesTicket
+from backend.app.db.models import AfterSalesTicket, SystemSetting, utcnow
 from backend.app.db.session import get_db_session
 
 _TYPE_CN = {
@@ -27,6 +29,83 @@ _STATUS_CN = {
 }
 
 
+def get_feishu_webhook_url() -> str:
+    """Read Feishu Group Bot Webhook URL from DB SystemSetting first, then .env."""
+    try:
+        with get_db_session() as db:
+            row = db.get(SystemSetting, "feishu_webhook_url")
+            if row and row.value.strip():
+                return row.value.strip()
+    except Exception:
+        pass
+    return get_settings().feishu_webhook_url.strip()
+
+
+def save_feishu_webhook_url(url: str) -> dict[str, Any]:
+    clean = url.strip()
+    with get_db_session() as db:
+        row = db.get(SystemSetting, "feishu_webhook_url")
+        if row:
+            row.value = clean
+            row.updated_at = utcnow()
+        else:
+            db.add(SystemSetting(key="feishu_webhook_url", value=clean))
+    return get_bitable_status()
+
+
+def send_feishu_bot_alert(
+    title: str,
+    lines: list[str],
+    *,
+    color: str = "orange",
+    button_text: str = "",
+    button_url: str = "",
+) -> dict[str, Any]:
+    """Send an interactive Feishu Group Bot card alert."""
+    url = get_feishu_webhook_url()
+    if not url:
+        return {"ok": False, "skipped": True, "message": "未配置飞书群机器人 Webhook"}
+
+    elements: list[dict[str, Any]] = [
+        {"tag": "markdown", "content": "\n".join(lines)},
+    ]
+    if button_text and button_url:
+        elements.append(
+            {
+                "tag": "action",
+                "actions": [
+                    {
+                        "tag": "button",
+                        "text": {"tag": "plain_text", "content": button_text},
+                        "type": "primary",
+                        "url": button_url,
+                    }
+                ],
+            }
+        )
+
+    payload = {
+        "msg_type": "interactive",
+        "card": {
+            "header": {
+                "title": {"tag": "plain_text", "content": title},
+                "template": color,
+            },
+            "elements": elements,
+        },
+    }
+    try:
+        resp = httpx.post(url, json=payload, timeout=6.0)
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        ok = resp.status_code == 200 and body.get("code", 0) == 0
+        return {
+            "ok": ok,
+            "message": "飞书群机器人提醒已发送" if ok else (body.get("msg") or f"HTTP {resp.status_code}"),
+        }
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+
+
 def get_bitable_status() -> dict[str, Any]:
     s = get_settings()
     base_token = s.feishu_bitable_base_token.strip()
@@ -34,11 +113,17 @@ def get_bitable_status() -> dict[str, Any]:
     cli_ok = bool(shutil.which("lark-cli"))
     configured = bool(base_token and table_id and cli_ok)
     url = s.feishu_bitable_url.strip() or (f"https://feishu.cn/base/{base_token}" if base_token else "")
+    webhook = get_feishu_webhook_url()
+    masked_webhook = (
+        f"{webhook[:38]}****{webhook[-6:]}" if len(webhook) > 48 else ("已配置" if webhook else "")
+    )
     return {
         "configured": configured,
         "base_token": base_token,
         "table_id": table_id,
         "url": url,
+        "webhook_configured": bool(webhook),
+        "webhook_masked": masked_webhook,
     }
 
 
@@ -79,23 +164,41 @@ def _upsert_record(base_token: str, table_id: str, record: dict[str, Any]) -> tu
         return False, str(exc)
 
 
-def sync_ticket_to_bitable(ticket: dict[str, Any]) -> dict[str, Any]:
-    """Push a single ticket/lead dict into the configured Feishu Bitable."""
+def sync_ticket_to_bitable(ticket: dict[str, Any], *, notify_bot: bool = True) -> dict[str, Any]:
+    """Push a single ticket/lead dict into the configured Feishu Bitable and optionally alert Feishu group bot."""
     st = get_bitable_status()
     if not st["configured"]:
         return {"ok": False, "skipped": True, "message": "未配置飞书多维表格"}
+    t_type = _TYPE_CN.get(str(ticket.get("ticket_type", "")), "客诉升级")
+    t_status = _STATUS_CN.get(str(ticket.get("status", "")), "处理中")
+    amount = round(float(ticket.get("amount_usd") or ticket.get("amount_cny") or 0.0), 2)
     record = {
         "工单号": str(ticket.get("ticket_id", "")),
         "关联订单": str(ticket.get("order_id", "")),
-        "工单类型": [_TYPE_CN.get(str(ticket.get("ticket_type", "")), "客诉升级")],
-        "状态": [_STATUS_CN.get(str(ticket.get("status", "")), "处理中")],
-        "涉及金额": round(float(ticket.get("amount_usd") or ticket.get("amount_cny") or 0.0), 2),
+        "工单类型": [t_type],
+        "状态": [t_status],
+        "涉及金额": amount,
         "风险等级": ["高风险(HITL)" if ticket.get("requires_hitl") else "常规"],
         "诉求与备注": str(ticket.get("reason", ""))[:400],
         "创建时间": str(ticket.get("created_at", "")),
     }
     ok, msg = _upsert_record(st["base_token"], st["table_id"], record)
-    return {"ok": ok, "message": msg, "url": st["url"]}
+    bot_notified = False
+    if ok and notify_bot and st.get("webhook_configured"):
+        alert = send_feishu_bot_alert(
+            title=f"新工单已入表 | {ticket.get('ticket_id')}（{t_type}）",
+            lines=[
+                f"**关联订单**：`{ticket.get('order_id')}`",
+                f"**工单状态**：{t_status} ｜ **涉及金额**：¥{amount:.0f}",
+                f"**风险等级**：{'高风险人工审批 (HITL)' if ticket.get('requires_hitl') else '常规工单'}",
+                f"**客户诉求**：{str(ticket.get('reason', ''))[:160]}",
+            ],
+            color="red" if ticket.get("requires_hitl") else "blue",
+            button_text="打开飞书多维表格查看",
+            button_url=st["url"],
+        )
+        bot_notified = bool(alert.get("ok"))
+    return {"ok": ok, "message": msg, "url": st["url"], "bot_notified": bot_notified}
 
 
 def sync_all_tickets_to_bitable(limit: int = 20) -> dict[str, Any]:
@@ -123,7 +226,7 @@ def sync_all_tickets_to_bitable(limit: int = 20) -> dict[str, Any]:
     synced = 0
     errors: list[str] = []
     for item in items:
-        res = sync_ticket_to_bitable(item)
+        res = sync_ticket_to_bitable(item, notify_bot=False)
         if res.get("ok"):
             synced += 1
         elif res.get("message"):

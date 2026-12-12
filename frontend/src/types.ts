@@ -52,11 +52,21 @@ export interface TracePayload {
   guardrail_event?: string
 }
 
+export interface TakeoverState {
+  active: boolean
+  started_by: string
+  operator_name: string
+  remaining_seconds: number
+  timeout_seconds: number
+  auto_expired?: boolean
+}
+
 export interface ChatMessage {
   id: string
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'system'
   content: string
   is_human?: boolean
+  is_system?: boolean
   sentiment?: string
   sentiment_label?: string
   citations?: CitationItem[]

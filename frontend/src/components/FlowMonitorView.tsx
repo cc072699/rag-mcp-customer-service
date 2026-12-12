@@ -1,24 +1,34 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Search, Send } from 'lucide-react'
+import { Headphones, RefreshCw, Search, Send, X } from 'lucide-react'
 import { api } from '../api'
+import type { TakeoverState } from '../types'
 
 interface Props {
   refreshSignal: number
+}
+
+function formatCountdown(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
 }
 
 export function FlowMonitorView({ refreshSignal }: Props) {
   const [sessions, setSessions] = useState<any[]>([])
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<any[]>([])
+  const [takeover, setTakeover] = useState<TakeoverState | null>(null)
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null)
   const [kw, setKw] = useState('')
   const [humanText, setHumanText] = useState('')
   const [sending, setSending] = useState(false)
+  const [takeoverBusy, setTakeoverBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  const loadSessions = async () => {
-    setLoading(true)
+  const loadSessions = async (silent = false) => {
+    if (!silent) setLoading(true)
     try {
       const res = await api.listAdminSessions(40)
       const list = res.sessions || []
@@ -27,7 +37,7 @@ export function FlowMonitorView({ refreshSignal }: Props) {
         setSelectedSessionId(list[0].session_id)
       }
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
@@ -35,8 +45,9 @@ export function FlowMonitorView({ refreshSignal }: Props) {
     const res = await api.getChatHistory(sid)
     const msgs = res.messages || []
     setMessages(msgs)
+    setTakeover(res.takeover || null)
     const lastAssistant = [...msgs].reverse().find((m) => m.role === 'assistant')
-    setSelectedMsgId(lastAssistant?.id || null)
+    setSelectedMsgId((prev) => prev || lastAssistant?.id || null)
   }
 
   useEffect(() => {
@@ -45,9 +56,50 @@ export function FlowMonitorView({ refreshSignal }: Props) {
 
   useEffect(() => {
     if (selectedSessionId) {
+      setSelectedMsgId(null)
       loadHistory(selectedSessionId)
     }
   }, [selectedSessionId, refreshSignal])
+
+  // Real-time 3-second polling so human agent sees incoming customer messages immediately
+  useEffect(() => {
+    if (!selectedSessionId) return
+    const timer = setInterval(() => {
+      loadHistory(selectedSessionId).catch(() => {})
+      loadSessions(true).catch(() => {})
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [selectedSessionId])
+
+  // Smooth 1s countdown tick for active human takeover
+  useEffect(() => {
+    if (!takeover?.active) return
+    const tick = setInterval(() => {
+      setTakeover((prev) =>
+        prev?.active ? { ...prev, remaining_seconds: Math.max(0, (prev.remaining_seconds || 0) - 1) } : prev
+      )
+    }, 1000)
+    return () => clearInterval(tick)
+  }, [takeover?.active])
+
+  const handleToggleTakeover = async (nextActive: boolean) => {
+    if (!selectedSessionId || takeoverBusy) return
+    setTakeoverBusy(true)
+    try {
+      if (nextActive) {
+        await api.startHumanTakeover(selectedSessionId, 'agent', '客服主管')
+        setToast('已接管该会话，AI 自动回复已静音（3 分钟无新消息自动退回 AI）')
+      } else {
+        await api.stopHumanTakeover(selectedSessionId, 'agent')
+        setToast('已结束人工接管，会话交回 AI 智能顾问')
+      }
+      setTimeout(() => setToast(null), 3000)
+      await loadHistory(selectedSessionId)
+      await loadSessions(true)
+    } finally {
+      setTakeoverBusy(false)
+    }
+  }
 
   const handleHumanSend = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -56,10 +108,10 @@ export function FlowMonitorView({ refreshSignal }: Props) {
     try {
       await api.sendHumanReply(selectedSessionId, humanText.trim(), '客服主管')
       setHumanText('')
-      setToast('人工坐席回复已发送并同步至客户会话')
+      setToast('人工坐席回复已发送，AI 自动回复已暂停（3 分钟无新消息自动切回）')
       setTimeout(() => setToast(null), 2800)
       await loadHistory(selectedSessionId)
-      await loadSessions()
+      await loadSessions(true)
     } finally {
       setSending(false)
     }
@@ -100,7 +152,7 @@ export function FlowMonitorView({ refreshSignal }: Props) {
               />
             </div>
             <button
-              onClick={loadSessions}
+              onClick={() => loadSessions()}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#e5e6eb] text-[#4e5969] hover:border-[#c9cdd4]"
               title="刷新会话"
             >
@@ -131,12 +183,18 @@ export function FlowMonitorView({ refreshSignal }: Props) {
                     <div className="tabular-nums mt-1.5 flex items-center gap-2 text-[11px] text-[#86909c]">
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          s.has_alert ? 'bg-[#f53f3f]' : s.has_human_reply ? 'bg-[#165dff]' : 'bg-[#00b42a]'
+                          s.takeover_active ? 'animate-pulse bg-[#00b42a]' : s.has_alert ? 'bg-[#f53f3f]' : s.has_human_reply ? 'bg-[#165dff]' : 'bg-[#00b42a]'
                         }`}
                       />
                       <span>{s.turns} 轮</span>
                       {s.tool_calls_count > 0 && <span>· {s.tool_calls_count} 次查库</span>}
-                      {s.has_human_reply && <span className="text-[#165dff]">· 人工介入</span>}
+                      {s.takeover_active ? (
+                        <span className="rounded bg-[#e8ffea] px-1.5 py-0.5 font-medium text-[#009a29]">
+                          人工接管中 {formatCountdown(s.takeover_remaining_seconds || 0)}
+                        </span>
+                      ) : (
+                        s.has_human_reply && <span className="text-[#165dff]">· 人工介入</span>
+                      )}
                     </div>
                   </button>
                 )
@@ -157,7 +215,31 @@ export function FlowMonitorView({ refreshSignal }: Props) {
               )}
             </div>
             {activeSession && (
-              <span className="text-[11px] text-[#86909c]">点击任意回复气泡查看右侧质检明细</span>
+              <div className="flex items-center gap-2">
+                {takeover?.active ? (
+                  <>
+                    <span className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[#aff0b5] bg-[#e8ffea] px-2.5 py-1 text-[11px] font-medium text-[#009a29]">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00b42a]" />
+                      AI 已静音 · 剩余 {formatCountdown(takeover.remaining_seconds)}
+                    </span>
+                    <button
+                      disabled={takeoverBusy}
+                      onClick={() => handleToggleTakeover(false)}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-[#ffcf8b] bg-[#fff7e8] px-2.5 text-[11px] font-medium text-[#d25f00] hover:bg-[#ffecd0] disabled:opacity-50"
+                    >
+                      <X className="h-3 w-3" /> 结束接管（交回 AI）
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    disabled={takeoverBusy}
+                    onClick={() => handleToggleTakeover(true)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[#bedaff] bg-[#e8f3ff] px-2.5 text-[11px] font-medium text-[#165dff] hover:bg-[#d6e8ff] disabled:opacity-50"
+                  >
+                    <Headphones className="h-3 w-3" /> 接管会话（暂停 AI）
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -168,6 +250,15 @@ export function FlowMonitorView({ refreshSignal }: Props) {
               </div>
             ) : (
               messages.map((m) => {
+                if (m.role === 'system' || m.is_system) {
+                  return (
+                    <div key={m.id} className="flex justify-center">
+                      <span className="rounded-full bg-[#f2f3f5] px-3 py-1 text-[11px] text-[#86909c]">
+                        {m.content}
+                      </span>
+                    </div>
+                  )
+                }
                 if (m.role === 'user') {
                   return (
                     <div key={m.id} className="flex justify-start">

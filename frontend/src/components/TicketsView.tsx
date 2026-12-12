@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, RefreshCw, Search, Table2 } from 'lucide-react'
+import { BellRing, ExternalLink, RefreshCw, Search, Table2 } from 'lucide-react'
 import { api } from '../api'
 import type { TicketItem } from '../types'
 
@@ -32,6 +32,25 @@ export function TicketsView({ refreshSignal }: Props) {
   const [toast, setToast] = useState<string | null>(null)
   const [bitable, setBitable] = useState<any>(null)
   const [syncingBitable, setSyncingBitable] = useState(false)
+  const [botPanelOpen, setBotPanelOpen] = useState(false)
+  const [webhookInput, setWebhookInput] = useState('')
+  const [savingWebhook, setSavingWebhook] = useState(false)
+
+  const handleSaveWebhook = async (sendTest: boolean) => {
+    setSavingWebhook(true)
+    try {
+      const res = await api.saveFeishuWebhook(webhookInput.trim(), sendTest)
+      setBitable(res.status)
+      if (sendTest && res.test) {
+        notify(res.test.ok ? '飞书群机器人配置已保存，并成功发送测试提醒卡片！' : `配置已保存，但测试推送失败：${res.test.message}`)
+      } else {
+        notify('飞书群机器人 Webhook 配置已更新')
+      }
+      if (res.status?.webhook_configured) setBotPanelOpen(false)
+    } finally {
+      setSavingWebhook(false)
+    }
+  }
 
   const load = async () => {
     setLoading(true)
@@ -167,6 +186,17 @@ export function TicketsView({ refreshSignal }: Props) {
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> 刷新
             </button>
             <button
+              onClick={() => setBotPanelOpen((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-medium transition ${
+                bitable?.webhook_configured
+                  ? 'border-[#aff0b5] bg-[#e8ffea] text-[#009a29]'
+                  : 'border-[#e5e6eb] bg-white text-[#4e5969] hover:border-[#3370FF] hover:text-[#3370FF]'
+              }`}
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              {bitable?.webhook_configured ? '飞书机器人提醒已开启' : '配置飞书机器人提醒'}
+            </button>
+            <button
               disabled={syncingBitable || !bitable?.configured}
               onClick={handleBitableSync}
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#3370FF] px-3 text-[12px] font-medium text-white hover:bg-[#245BDB] disabled:opacity-50"
@@ -186,6 +216,43 @@ export function TicketsView({ refreshSignal }: Props) {
             )}
           </div>
         </div>
+
+        {botPanelOpen && (
+          <div className="border-b border-[#e5e6eb] bg-[#f7f8fa] px-4 py-3 text-[12px]">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-medium text-[#1d2129]">
+                飞书群机器人 Webhook 实时提醒（新工单写入多维表格 & 客户发起转人工时自动推送群卡片）
+              </span>
+              {bitable?.webhook_masked && (
+                <span className="font-mono text-[11px] text-[#009a29]">当前已配置：{bitable.webhook_masked}</span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={webhookInput}
+                onChange={(e) => setWebhookInput(e.target.value)}
+                placeholder="粘贴飞书群自定义机器人 Webhook：https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                className="h-8 min-w-[340px] flex-1 rounded-md border border-[#e5e6eb] bg-white px-3 text-[12px] outline-none focus:border-[#3370FF]"
+              />
+              <button
+                disabled={savingWebhook || !webhookInput.trim()}
+                onClick={() => handleSaveWebhook(true)}
+                className="h-8 rounded-md bg-[#3370FF] px-3 text-[12px] font-medium text-white hover:bg-[#245BDB] disabled:opacity-50"
+              >
+                {savingWebhook ? '推送中…' : '保存并发送测试提醒'}
+              </button>
+              <button
+                onClick={() => setBotPanelOpen(false)}
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-2.5 text-[12px] text-[#4e5969] hover:border-[#c9cdd4]"
+              >
+                收起
+              </button>
+            </div>
+            <div className="mt-1.5 text-[11px] text-[#86909c]">
+              提示：在飞书群 → 设置 → 群机器人 → 添加「自定义机器人」即可复制 Webhook；也可在飞书多维表格右上角「自动化」里设置「当新增记录时发送飞书消息」双重保障。
+            </div>
+          </div>
+        )}
 
         <div className="flex-1 overflow-x-auto">
           <table className="w-full border-collapse text-left text-[13px]">

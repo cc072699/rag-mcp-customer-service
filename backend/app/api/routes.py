@@ -145,12 +145,13 @@ async def chat_stream(req: ChatRequest):
             yield {"event": "ui_card", "data": json.dumps(card, ensure_ascii=False)}
             await asyncio.sleep(0.03)
 
-        # Stream reply text in smooth chunks for crisp UX
-        text = payload["reply"]
-        step = 18
-        for i in range(0, len(text), step):
-            yield {"event": "token", "data": json.dumps({"delta": text[i : i + step]}, ensure_ascii=False)}
-            await asyncio.sleep(0.015)
+        # Stream reply text in smooth chunks for crisp UX (skip if AI is silent during human takeover)
+        text = payload.get("reply") or ""
+        if text:
+            step = 18
+            for i in range(0, len(text), step):
+                yield {"event": "token", "data": json.dumps({"delta": text[i : i + step]}, ensure_ascii=False)}
+                await asyncio.sleep(0.015)
 
         yield {"event": "done", "data": json.dumps(payload, ensure_ascii=False)}
 
@@ -438,7 +439,10 @@ def list_chat_sessions():
 
 @router.get("/chat/history/{session_id}")
 def get_chat_history(session_id: str):
+    from backend.app.core.takeover import get_takeover_state
+
     ensure_seeded()
+    takeover = get_takeover_state(session_id, auto_expire=True)
     with get_db_session() as db:
         rows = (
             db.query(ConversationLog)
@@ -449,7 +453,42 @@ def get_chat_history(session_id: str):
         messages: list[dict[str, Any]] = []
         for r in rows:
             is_human = r.model_used == "人工客服坐席"
-            if not is_human:
+            is_waiting_human = r.model_used == "人工等待回复"
+            is_system = r.model_used == "系统提示"
+            if is_waiting_human:
+                if r.user_message:
+                    messages.append(
+                        {
+                            "id": f"u-{r.id}",
+                            "role": "user",
+                            "content": r.user_message,
+                            "created_at": r.created_at.strftime("%H:%M:%S"),
+                        }
+                    )
+                continue
+            if is_system:
+                if r.user_message:
+                    messages.append(
+                        {
+                            "id": f"u-{r.id}",
+                            "role": "user",
+                            "content": r.user_message,
+                            "created_at": r.created_at.strftime("%H:%M:%S"),
+                        }
+                    )
+                if r.assistant_reply:
+                    messages.append(
+                        {
+                            "id": f"sys-{r.id}",
+                            "log_id": r.id,
+                            "role": "system",
+                            "is_system": True,
+                            "content": r.assistant_reply,
+                            "created_at": r.created_at.strftime("%H:%M:%S"),
+                        }
+                    )
+                continue
+            if not is_human and r.user_message:
                 messages.append(
                     {
                         "id": f"u-{r.id}",
@@ -458,30 +497,70 @@ def get_chat_history(session_id: str):
                         "created_at": r.created_at.strftime("%H:%M:%S"),
                     }
                 )
-            messages.append(
-                {
-                    "id": f"a-{r.id}",
-                    "log_id": r.id,
-                    "role": "assistant",
-                    "content": r.assistant_reply,
-                    "is_human": is_human,
-                    "created_at": r.created_at.strftime("%H:%M:%S"),
-                    "ui_cards": json.loads(r.cards_json or "[]"),
-                    "trace": {
-                        "model_used": r.model_used,
-                        "skill_used": r.skill_used,
-                        "sentiment_label": r.sentiment_label,
-                        "blocked_injection": r.blocked_injection,
-                        "refused_low_confidence": r.refused_low_confidence,
-                        "latency_ms": r.latency_ms,
-                        "cost_cny": r.cost_cny,
-                        "rag_max_confidence": r.rag_confidence,
-                        "check_steps": json.loads(r.check_steps_json or "[]"),
-                        "tool_calls": json.loads(r.tool_calls_json or "[]"),
-                    },
-                }
-            )
-        return {"session_id": session_id, "messages": messages}
+            if r.assistant_reply:
+                messages.append(
+                    {
+                        "id": f"a-{r.id}",
+                        "log_id": r.id,
+                        "role": "assistant",
+                        "content": r.assistant_reply,
+                        "is_human": is_human,
+                        "created_at": r.created_at.strftime("%H:%M:%S"),
+                        "ui_cards": json.loads(r.cards_json or "[]"),
+                        "trace": {
+                            "model_used": r.model_used,
+                            "skill_used": r.skill_used,
+                            "sentiment_label": r.sentiment_label,
+                            "blocked_injection": r.blocked_injection,
+                            "refused_low_confidence": r.refused_low_confidence,
+                            "latency_ms": r.latency_ms,
+                            "cost_cny": r.cost_cny,
+                            "rag_max_confidence": r.rag_confidence,
+                            "check_steps": json.loads(r.check_steps_json or "[]"),
+                            "tool_calls": json.loads(r.tool_calls_json or "[]"),
+                        },
+                    }
+                )
+        return {"session_id": session_id, "messages": messages, "takeover": takeover}
+
+
+class TakeoverActionRequest(BaseModel):
+    actor: str = "customer"  # customer | agent
+    operator_name: str = "客服主管"
+    customer_name: str = "在线顾客"
+    reason: str = ""
+
+
+@router.post("/chat/takeover/{session_id}/start")
+def start_human_takeover(session_id: str, req: TakeoverActionRequest):
+    from backend.app.agent.orchestrator import _notify_feishu_human_request_async
+    from backend.app.core.takeover import enter_human_takeover
+
+    ensure_seeded()
+    state = enter_human_takeover(
+        session_id,
+        started_by=req.actor,
+        operator_name=req.operator_name,
+        customer_name=req.customer_name,
+        reason=req.reason,
+        write_notice=True,
+    )
+    if req.actor == "customer":
+        _notify_feishu_human_request_async(session_id, req.customer_name, req.reason or "客户在前台点击了转人工客服")
+    return {"ok": True, "session_id": session_id, "takeover": state}
+
+
+@router.post("/chat/takeover/{session_id}/stop")
+def stop_human_takeover(session_id: str, req: TakeoverActionRequest):
+    from backend.app.core.takeover import exit_human_takeover
+
+    ensure_seeded()
+    state = exit_human_takeover(
+        session_id,
+        ended_by=req.actor,
+        customer_name=req.customer_name,
+    )
+    return {"ok": True, "session_id": session_id, "takeover": state}
 
 
 @router.delete("/chat/history/{session_id}")
@@ -927,7 +1006,12 @@ def list_admin_sessions(limit: int = 40):
                 g["has_alert"] = True
 
         sessions = []
+        from backend.app.core.takeover import get_takeover_state
+
         for g in list(grouped.values())[:limit]:
+            tk = get_takeover_state(g["session_id"], auto_expire=True)
+            g["takeover_active"] = bool(tk.get("active"))
+            g["takeover_remaining_seconds"] = int(tk.get("remaining_seconds") or 0)
             g["avg_latency_ms"] = int(g["_latency_sum"] / g["_ai_count"]) if g["_ai_count"] else 0
             g.pop("_latency_sum", None)
             g.pop("_ai_count", None)
@@ -937,7 +1021,9 @@ def list_admin_sessions(limit: int = 40):
 
 @router.post("/admin/sessions/{session_id}/reply")
 def admin_human_takeover_reply(session_id: str, req: HumanReplyRequest):
-    """人工客服坐席介入会话并直接回复客户，真实写入 conversation_logs，客户前台立即可见。"""
+    """人工客服坐席介入会话并直接回复客户，自动激活人工接管模式（AI 静音 3 分钟），客户前台立即可见。"""
+    from backend.app.core.takeover import enter_human_takeover, touch_takeover_activity
+
     ensure_seeded()
     with get_db_session() as db:
         last = (
@@ -947,6 +1033,18 @@ def admin_human_takeover_reply(session_id: str, req: HumanReplyRequest):
             .first()
         )
         cust_name = last.customer_name if last else "在线访客"
+
+    # Activate human takeover mode (pauses AI auto-replies) & reset 3-min countdown
+    enter_human_takeover(
+        session_id,
+        started_by="agent",
+        operator_name=req.operator_name,
+        customer_name=cust_name,
+        write_notice=True,
+    )
+    tk = touch_takeover_activity(session_id)
+
+    with get_db_session() as db:
         log = ConversationLog(
             session_id=session_id,
             customer_name=cust_name,
@@ -958,13 +1056,13 @@ def admin_human_takeover_reply(session_id: str, req: HumanReplyRequest):
             rag_confidence=1.0,
             latency_ms=0,
             cost_cny=0.0,
-            check_steps_json=json.dumps([f"{req.operator_name} 已接管会话并发送人工回复"], ensure_ascii=False),
+            check_steps_json=json.dumps([f"{req.operator_name} 已接管会话并发送人工回复（AI 自动回复已暂停）"], ensure_ascii=False),
             tool_calls_json="[]",
             cards_json="[]",
         )
         db.add(log)
         db.flush()
-        return {"ok": True, "id": log.id, "session_id": session_id}
+        return {"ok": True, "id": log.id, "session_id": session_id, "takeover": tk}
 
 
 @router.get("/admin/knowledge-gaps")
@@ -1178,6 +1276,32 @@ class RemoteMcpCallRequest(BaseModel):
     server_name: str
     tool_name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class FeishuWebhookConfigRequest(BaseModel):
+    webhook_url: str = ""
+    send_test: bool = False
+
+
+@router.post("/integrations/feishu-webhook")
+def configure_feishu_webhook(req: FeishuWebhookConfigRequest):
+    from backend.app.mcp_server.feishu_bitable import save_feishu_webhook_url, send_feishu_bot_alert
+
+    status = save_feishu_webhook_url(req.webhook_url)
+    test_res = None
+    if req.send_test and req.webhook_url.strip():
+        test_res = send_feishu_bot_alert(
+            title="深域租机智能客服 · 飞书机器人提醒联调成功",
+            lines=[
+                "**触发场景**：新工单写入飞书多维表格 / 客户发起转人工服务",
+                "**自动超时**：人工接管超过 3 分钟无消息自动切回 AI 顾问",
+                "后续高风险审批单、企业团租线索及客户转人工请求将实时推送到本群。",
+            ],
+            color="green",
+            button_text="打开飞书工单多维表格" if status.get("url") else "",
+            button_url=status.get("url", ""),
+        )
+    return {"ok": True, "status": status, "test": test_res}
 
 
 @router.get("/integrations/bitable/status")

@@ -1,4 +1,4 @@
-import type { ChatMessage, KnowledgeDocItem, TicketItem } from './types'
+import type { ChatMessage, KnowledgeDocItem, TakeoverState, TicketItem } from './types'
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
@@ -138,7 +138,9 @@ export const api = {
   runEval: () => req<any>('/api/eval/run', { method: 'POST' }),
   listChatSessions: () => req<{ sessions: any[] }>('/api/chat/sessions'),
   getChatHistory: (sessionId: string) =>
-    req<{ session_id: string; messages: any[] }>(`/api/chat/history/${encodeURIComponent(sessionId)}`),
+    req<{ session_id: string; messages: any[]; takeover?: TakeoverState }>(
+      `/api/chat/history/${encodeURIComponent(sessionId)}`
+    ),
   deleteChatHistory: (sessionId: string) =>
     req<any>(`/api/chat/history/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   listConversationLogs: (limit = 30) => req<{ logs: any[] }>(`/api/logs/conversations?limit=${limit}`),
@@ -229,5 +231,41 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ server_name: serverName, tool_name: toolName, arguments: args }),
+    }),
+
+  startHumanTakeover: (
+    sessionId: string,
+    actor: 'customer' | 'agent' = 'customer',
+    operatorName = '客服主管',
+    customerName = '在线顾客',
+    reason = ''
+  ) =>
+    req<any>(`/api/chat/takeover/${encodeURIComponent(sessionId)}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actor,
+        operator_name: operatorName,
+        customer_name: customerName,
+        reason,
+      }),
+    }),
+
+  stopHumanTakeover: (
+    sessionId: string,
+    actor: 'customer' | 'agent' = 'customer',
+    customerName = '在线顾客'
+  ) =>
+    req<any>(`/api/chat/takeover/${encodeURIComponent(sessionId)}/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actor, customer_name: customerName }),
+    }),
+
+  saveFeishuWebhook: (webhookUrl: string, sendTest = true) =>
+    req<any>('/api/integrations/feishu-webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhook_url: webhookUrl, send_test: sendTest }),
     }),
 }
