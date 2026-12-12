@@ -162,6 +162,37 @@ def _extract_order_id(text: str) -> str | None:
     return None
 
 
+def _extract_last_session_order_id(session_id: str) -> str | None:
+    """Recover the most recent order_id shown in this session's persisted ConversationLog cards."""
+    if not session_id:
+        return None
+    try:
+        with get_db_session() as db:
+            rows = (
+                db.query(ConversationLog)
+                .filter(ConversationLog.session_id == session_id)
+                .order_by(ConversationLog.id.desc())
+                .limit(8)
+                .all()
+            )
+            for r in rows:
+                try:
+                    cards = json.loads(r.cards_json or "[]")
+                except Exception:
+                    cards = []
+                for c in cards:
+                    data = c.get("data") or {}
+                    oid = (data.get("order") or {}).get("order_id") or data.get("order_id")
+                    if oid and str(oid).upper().startswith("SY-"):
+                        return str(oid).upper()
+                found = _extract_order_id(r.user_message or "") or _extract_order_id(r.assistant_reply or "")
+                if found:
+                    return found
+    except Exception:
+        return None
+    return None
+
+
 def _extract_sku(text: str) -> str | None:
     m = _SKU_RE.search(text)
     if m:
@@ -371,13 +402,16 @@ def run_agent_turn(
     q_low = user_query.lower()
 
     # 3. Entity Extraction & MCP Tool Planning
-    order_id = _extract_order_id(user_query)
+    explicit_order_in_query = _extract_order_id(user_query)
+    order_id = explicit_order_in_query
     if not order_id and history:
         for msg in reversed(history[-6:]):
             found = _extract_order_id(msg.get("content", ""))
             if found:
                 order_id = found
                 break
+    if not order_id:
+        order_id = _extract_last_session_order_id(session_id)
 
     sku = _extract_sku(user_query)
     store_filter = _extract_store_filter(user_query)
@@ -535,35 +569,107 @@ def run_agent_turn(
             ui_cards.append({"type": "handoff_card", "data": handoff_data})
             send_feishu_hitl_webhook(ticket_data)
 
-    # 3e. After-Sales Ticket & HITL Guardrail
-    if order_data and (wants_refund or wants_address_change or wants_replacement or guard.sentiment == "ANGRY_ESCALATION"):
-        if wants_address_change:
-            t_type = "address_change"
-            reason = f"发货后申请修改收货地址：{user_query[:100]}"
-        elif wants_refund:
-            t_type = "refund"
-            reason = f"申请订单退款（金额 ¥{order_data['amount_cny']:.0f}）：{user_query[:100]}"
-        elif guard.sentiment == "ANGRY_ESCALATION":
-            t_type = "escalation"
-            reason = f"高危客诉升级店长跟进：{user_query[:100]}"
-        else:
-            t_type = "replacement"
-            reason = f"配件补发/设备换机：{user_query[:100]}"
+    # 3e. After-Sales Ticket, Interactive Refund Confirm Card & HITL Guardrail
+    refund_confirm_data: dict[str, Any] | None = None
+    existing_order_tickets: list[dict[str, Any]] = []
+    if order_data:
+        for tc in tool_calls_log:
+            if tc.get("tool") == "query_order" and tc.get("ok"):
+                existing_order_tickets = tc.get("result", {}).get("existing_tickets") or []
 
-        tk_exec = execute_mcp_tool(
-            "create_aftersales_ticket",
-            {
-                "order_id": order_data["order_id"],
-                "ticket_type": t_type,
-                "reason": reason,
-                "amount_usd": order_data["amount_cny"],
-                "priority": "HIGH" if guard.sentiment == "ANGRY_ESCALATION" else "MEDIUM",
-            },
-        )
-        tool_calls_log.append(tk_exec)
-        if tk_exec["ok"] and tk_exec["result"].get("created"):
-            ticket_data = tk_exec["result"]["ticket"]
-            if ticket_data["requires_hitl"]:
+    if order_data and (wants_refund or wants_address_change or wants_replacement or guard.sentiment == "ANGRY_ESCALATION"):
+        # Special production UX for Refund: prevent duplicate tickets & show interactive confirmation card first!
+        if wants_refund and not wants_address_change and guard.sentiment != "ANGRY_ESCALATION":
+            from backend.app.core.policy import get_runtime_policy
+
+            hitl_threshold = float(get_runtime_policy().get("hitl_amount_threshold_cny", 500.0))
+            active_refund_tk = next(
+                (t for t in existing_order_tickets if t.get("ticket_type") == "refund" and t.get("status") in ("OPEN", "PENDING_APPROVAL")),
+                None,
+            )
+            if order_data.get("status") == "REFUNDED":
+                check_steps.append(f"订单 {order_data['order_id']} 已完成退款，无需重复建单")
+                refund_confirm_data = {"already_refunded": True, "order": order_data}
+            elif active_refund_tk:
+                check_steps.append(f"该订单已有进行中的退款工单（{active_refund_tk['ticket_id']}），已防止重复建单")
+                ui_cards.append({"type": "ticket_card", "data": active_refund_tk})
+                ticket_data = active_refund_tk
+            elif not explicit_order_in_query or len(user_query.strip()) <= 18:
+                # Conversational "我要退款" -> show interactive confirmation card instead of silently creating a ticket!
+                status = str(order_data.get("status") or "PROCESSING")
+                amount = float(order_data.get("amount_cny") or 0.0)
+                needs_approval = amount > hitl_threshold or status in ("SHIPPED", "DELIVERED")
+                if status == "PROCESSING":
+                    rule_text = (
+                        f"当前未发货，确认后将提交大额退租审批（金额 ¥{amount:.0f} > ¥{hitl_threshold:.0f}）"
+                        if amount > hitl_threshold
+                        else "当前未发货，确认后将立即受理全额秒退、免收手续费"
+                    )
+                elif status == "SHIPPED":
+                    rule_text = "当前设备已出库在途，确认后将自动创建「物流拦截与退租审批工单」（能拦截则原路退回，未拦下可签收后原样寄回验机退款）"
+                else:
+                    rule_text = "当前设备已签收，确认后将创建「提前退租验机工单」，按实际租用天数阶梯价折算退还余款"
+
+                refund_confirm_data = {
+                    "session_id": session_id,
+                    "order_id": order_data["order_id"],
+                    "sku": order_data.get("sku", ""),
+                    "product_name": order_data.get("product_name", ""),
+                    "customer_name": order_data.get("customer_name", customer_name),
+                    "warehouse": order_data.get("warehouse", ""),
+                    "status": status,
+                    "amount_cny": amount,
+                    "requires_hitl": needs_approval,
+                    "rule_text": rule_text,
+                    "reasons": ["临时改期/行程有变", "想换租其他机型", "物流配送较慢", "下单拍错/不需要了"],
+                }
+                check_steps.append(f"已匹配上下文订单 {order_data['order_id']}，弹出交互式退款申请确认卡片")
+                ui_cards.append({"type": "refund_confirm_card", "data": refund_confirm_data})
+            else:
+                # Explicit order_id + full detailed reason in one message -> direct ticket creation
+                t_type = "refund"
+                reason = f"申请订单退款（金额 ¥{order_data['amount_cny']:.0f}）：{user_query[:100]}"
+                tk_exec = execute_mcp_tool(
+                    "create_aftersales_ticket",
+                    {
+                        "order_id": order_data["order_id"],
+                        "ticket_type": t_type,
+                        "reason": reason,
+                        "amount_usd": order_data["amount_cny"],
+                        "priority": "MEDIUM",
+                    },
+                )
+                tool_calls_log.append(tk_exec)
+                if tk_exec["ok"] and tk_exec["result"].get("created"):
+                    ticket_data = tk_exec["result"]["ticket"]
+        else:
+            if wants_address_change:
+                t_type = "address_change"
+                reason = f"发货后申请修改收货地址：{user_query[:100]}"
+            elif guard.sentiment == "ANGRY_ESCALATION":
+                t_type = "escalation"
+                reason = f"高危客诉升级店长跟进：{user_query[:100]}"
+            else:
+                t_type = "replacement"
+                reason = f"配件补发/设备换机：{user_query[:100]}"
+
+            tk_exec = execute_mcp_tool(
+                "create_aftersales_ticket",
+                {
+                    "order_id": order_data["order_id"],
+                    "ticket_type": t_type,
+                    "reason": reason,
+                    "amount_usd": order_data["amount_cny"],
+                    "priority": "HIGH" if guard.sentiment == "ANGRY_ESCALATION" else "MEDIUM",
+                },
+            )
+            tool_calls_log.append(tk_exec)
+            if tk_exec["ok"] and tk_exec["result"].get("created"):
+                ticket_data = tk_exec["result"]["ticket"]
+
+        if ticket_data and not any(c.get("type") in ("hitl_approval_card", "ticket_card") for c in ui_cards):
+            t_type = ticket_data.get("ticket_type", "refund")
+            if ticket_data.get("requires_hitl"):
                 check_steps.append("触发风控红线，已挂起并生成店长审批交付卡")
                 enriched_hitl = {
                     **ticket_data,
@@ -701,6 +807,17 @@ def run_agent_turn(
         context_blocks.append("【已弹出浏览器位置授权卡片】请自然告知客户：可以直接点击下方「授权获取当前定位」按钮，或者直接发我您附近的地铁站/商圈名称，我立刻为您测算最近门店距离和同城闪送时间。")
     if amap_data:
         context_blocks.append(f"【高德地图 MCP 测距与实时天气结果】\n{amap_data}")
+    if refund_confirm_data:
+        if refund_confirm_data.get("already_refunded"):
+            context_blocks.append(
+                f"【退款核验结论】订单 {refund_confirm_data['order']['order_id']} 已经是「已退款」状态，无需重复提交申请，请温和告知客户并说明退款一般 1-3 个工作日原路到账。"
+            )
+        else:
+            context_blocks.append(
+                f"【已弹出交互式退款申请确认卡片（尚未建单）】系统已自动锁定上下文订单 {refund_confirm_data['order_id']}（{refund_confirm_data['product_name']}，实付 ¥{refund_confirm_data['amount_cny']:.0f}，当前状态：{refund_confirm_data['status']}）。"
+                f"处理规则：{refund_confirm_data['rule_text']}。"
+                "请用 2-3 句自然的话告知客户：已帮您调出该订单的退款申请确认卡片，请直接在下方选择退款原因并点击「确认提交退款申请」，点击后系统会自动为您生成退款工单并推进处理；**绝对不要再反问客户订单号！**"
+            )
     if order_data:
         context_blocks.append(f"【订单查询结果】\n{order_data}")
     if shipment_data:

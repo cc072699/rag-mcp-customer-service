@@ -563,6 +563,153 @@ def stop_human_takeover(session_id: str, req: TakeoverActionRequest):
     return {"ok": True, "session_id": session_id, "takeover": state}
 
 
+class RefundConfirmRequest(BaseModel):
+    session_id: str
+    order_id: str
+    reason: str = "临时改期/行程有变"
+    note: str = ""
+    customer_name: str = "在线顾客"
+
+
+@router.post("/chat/refund/confirm")
+def confirm_customer_refund(req: RefundConfirmRequest):
+    """Customer clicks '确认提交退款申请' on the interactive refund_confirm_card -> executes real MCP ticket creation, Feishu Bitable sync & bot alert."""
+    from backend.app.core.policy import get_runtime_policy
+    from backend.app.mcp_server.feishu_bitable import sync_ticket_to_bitable
+
+    ensure_seeded()
+    with get_db_session() as db:
+        order = db.get(Order, req.order_id.strip().upper())
+        if not order:
+            raise HTTPException(status_code=404, detail=f"未找到订单 {req.order_id}")
+        if order.status == "REFUNDED":
+            return {"ok": True, "already_refunded": True, "message": f"订单 {order.order_id} 已完成退款，无需重复申请。"}
+
+        existing = (
+            db.query(AfterSalesTicket)
+            .filter(
+                AfterSalesTicket.order_id == order.order_id,
+                AfterSalesTicket.ticket_type == "refund",
+                AfterSalesTicket.status.in_(["OPEN", "PENDING_APPROVAL"]),
+            )
+            .first()
+        )
+        if existing:
+            return {
+                "ok": True,
+                "duplicate": True,
+                "ticket": {
+                    "ticket_id": existing.ticket_id,
+                    "order_id": existing.order_id,
+                    "status": existing.status,
+                    "requires_hitl": existing.requires_hitl,
+                    "amount_cny": existing.amount_usd,
+                    "reason": existing.reason,
+                },
+                "message": f"该订单已有进行中的退款工单 {existing.ticket_id}，无需重复提交。",
+            }
+
+        order_status = order.status
+        order_amount = float(order.amount_usd)
+        product_name = order.product_name
+        cust_name = order.customer_name or req.customer_name
+        oid = order.order_id
+
+    full_reason = f"客户确认申请退租退款（{req.reason}）" + (f"｜补充说明：{req.note.strip()}" if req.note.strip() else "")
+    tk_exec = execute_mcp_tool(
+        "create_aftersales_ticket",
+        {
+            "order_id": oid,
+            "ticket_type": "refund",
+            "reason": full_reason,
+            "amount_usd": order_amount,
+            "priority": "HIGH" if order_status == "SHIPPED" or order_amount > 500 else "MEDIUM",
+        },
+    )
+    if not tk_exec.get("ok") or not tk_exec.get("result", {}).get("created"):
+        raise HTTPException(status_code=500, detail="退款工单创建失败，请稍后重试")
+
+    ticket = tk_exec["result"]["ticket"]
+    hitl_threshold = float(get_runtime_policy().get("hitl_amount_threshold_cny", 500.0))
+
+    # Business-state rule:
+    # 1) PROCESSING (未发货) & <= threshold -> instant auto-refund!
+    # 2) SHIPPED (已出库在途) or > threshold -> PENDING_APPROVAL (needs supervisor/logistics interception)
+    auto_refunded = False
+    with get_db_session() as db:
+        tk_row = db.get(AfterSalesTicket, ticket["ticket_id"])
+        ord_row = db.get(Order, oid)
+        if order_status == "PROCESSING" and order_amount <= hitl_threshold:
+            if tk_row:
+                tk_row.status = "APPROVED"
+                tk_row.requires_hitl = False
+                tk_row.resolution_note = "发货前小额全额秒退，系统已自动审核通过并原路退款。"
+            if ord_row:
+                ord_row.status = "REFUNDED"
+            ticket["status"] = "APPROVED"
+            ticket["requires_hitl"] = False
+            auto_refunded = True
+        elif order_status == "SHIPPED" and tk_row:
+            tk_row.status = "PENDING_APPROVAL"
+            tk_row.requires_hitl = True
+            tk_row.risk_level = "HIGH"
+            tk_row.resolution_note = "设备已出库在途，待运营主管核实快递拦截/拒收情况后审批放款。"
+            ticket["status"] = "PENDING_APPROVAL"
+            ticket["requires_hitl"] = True
+
+    # Sync updated ticket status to Feishu Bitable + Bot Alert (best-effort)
+    try:
+        sync_ticket_to_bitable(
+            {
+                **ticket,
+                "amount_usd": order_amount,
+                "reason": full_reason,
+                "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            },
+            notify_bot=True,
+        )
+    except Exception:
+        pass
+
+    summary_reply = (
+        f"已为您完成订单 **{oid}**（{product_name}）发货前全额秒退，工单号 `{ticket['ticket_id']}`，退款 **¥{order_amount:.0f}** 将在 1–3 个工作日内原路退回～"
+        if auto_refunded
+        else f"已为您正式提交订单 **{oid}**（{product_name}）的退租退款审批工单 **`{ticket['ticket_id']}`**（金额 ¥{order_amount:.0f}，原因：{req.reason}），已同步推送运营主管与飞书工单台账，审核/拦截进度会第一时间通知您。"
+    )
+
+    with get_db_session() as db:
+        db.add(
+            ConversationLog(
+                session_id=req.session_id,
+                customer_name=cust_name,
+                user_message=f"[确认提交退款申请] 订单 {oid} · 原因：{req.reason}",
+                assistant_reply=summary_reply,
+                model_used="MCP工单执行引擎",
+                skill_used="aftersales-refund",
+                sentiment_label="退款受理",
+                rag_confidence=1.0,
+                latency_ms=int(tk_exec.get("latency_ms", 10)),
+                cost_cny=0.0,
+                check_steps_json=json.dumps(
+                    [
+                        f"客户主动确认提交退款申请（{oid}）",
+                        f"MCP 工单已生成：{ticket['ticket_id']}（状态：{ticket['status']}）",
+                    ],
+                    ensure_ascii=False,
+                ),
+                tool_calls_json=json.dumps([tk_exec], ensure_ascii=False),
+                cards_json=json.dumps([{"type": "ticket_card", "data": ticket}], ensure_ascii=False),
+            )
+        )
+
+    return {
+        "ok": True,
+        "auto_refunded": auto_refunded,
+        "ticket": ticket,
+        "message": summary_reply,
+    }
+
+
 @router.delete("/chat/history/{session_id}")
 def delete_chat_history(session_id: str):
     with get_db_session() as db:

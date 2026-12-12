@@ -40,6 +40,173 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
   const [locating, setLocating] = useState(false)
   const [locError, setLocError] = useState<string | null>(null)
   const [manualAddr, setManualAddr] = useState('')
+  const [refundReason, setRefundReason] = useState<string>(
+    card.type === 'refund_confirm_card' ? card.data?.reasons?.[0] || '临时改期/行程有变' : '临时改期/行程有变'
+  )
+  const [refundNote, setRefundNote] = useState('')
+  const [refundSubmitting, setRefundSubmitting] = useState(false)
+  const [refundResult, setRefundResult] = useState<{
+    ticket_id?: string
+    status?: string
+    auto_refunded?: boolean
+    message?: string
+    cancelled?: boolean
+  } | null>(null)
+
+  if (card.type === 'refund_confirm_card') {
+    const d = card.data
+    const reasons: string[] = d.reasons || ['临时改期/行程有变', '想换租其他机型', '物流配送较慢', '下单拍错/不需要了']
+
+    const handleConfirmRefund = async () => {
+      if (refundSubmitting) return
+      setRefundSubmitting(true)
+      try {
+        const res = await api.confirmRefund({
+          session_id: d.session_id || 'demo-session',
+          order_id: d.order_id,
+          reason: refundReason,
+          note: refundNote,
+          customer_name: d.customer_name || '在线顾客',
+        })
+        setRefundResult({
+          ticket_id: res.ticket?.ticket_id,
+          status: res.ticket?.status,
+          auto_refunded: res.auto_refunded,
+          message: res.message,
+        })
+        onTicketUpdated?.()
+      } catch (err: any) {
+        setRefundResult({ message: `提交失败：${err?.message || '请稍后重试'}` })
+      } finally {
+        setRefundSubmitting(false)
+      }
+    }
+
+    return (
+      <div className="overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-xs">
+        <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50/70 px-4 py-2.5">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-amber-900">
+            <span>退租 / 退款申请确认单</span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-amber-700">
+              {ORDER_STATUS_CN[d.status] || d.status}
+            </span>
+          </div>
+          <span className="font-mono text-xs text-amber-700">{d.order_id}</span>
+        </div>
+
+        <div className="p-4">
+          {/* Order summary */}
+          <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-3">
+            <img
+              src={getProductImage(d.sku)}
+              alt={d.product_name}
+              className="h-12 w-12 shrink-0 rounded-lg border border-gray-200 object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px] font-medium text-gray-900">{d.product_name}</div>
+              <div className="mt-0.5 text-xs text-gray-500">
+                发货门店：{d.warehouse} · 租客：{d.customer_name}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] text-gray-400">预计退款</div>
+              <div className="tabular-nums text-[16px] font-semibold text-gray-900">
+                ¥{Number(d.amount_cny || 0).toFixed(0)}
+              </div>
+            </div>
+          </div>
+
+          {/* Live status rule notice */}
+          <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/50 px-3.5 py-2.5 text-[12px] leading-relaxed text-blue-900">
+            <span className="font-semibold">处理规则：</span>
+            {d.rule_text}
+          </div>
+
+          {refundResult ? (
+            <div
+              className={`mt-3.5 rounded-xl border px-3.5 py-3 text-[13px] ${
+                refundResult.cancelled
+                  ? 'border-gray-200 bg-gray-50 text-gray-600'
+                  : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+              }`}
+            >
+              {refundResult.cancelled ? (
+                <span>已取消本次退款申请，您可以直接咨询改期或换机方案。</span>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      {refundResult.auto_refunded ? '全额秒退已完成' : '退款工单已正式提交'}
+                    </span>
+                    {refundResult.ticket_id && (
+                      <span className="rounded bg-white px-2 py-0.5 font-mono text-xs text-emerald-700">
+                        {refundResult.ticket_id}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-emerald-800">{refundResult.message}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Reason selector */}
+              <div className="mt-3.5">
+                <div className="mb-1.5 text-xs font-medium text-gray-600">请选择退款原因</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {reasons.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRefundReason(r)}
+                      className={`rounded-full border px-3 py-1 text-xs transition ${
+                        refundReason === r
+                          ? 'border-blue-500 bg-blue-50 font-medium text-blue-700'
+                          : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={refundNote}
+                  onChange={(e) => setRefundNote(e.target.value)}
+                  placeholder="补充说明（选填，例如：希望改到下周末取机）"
+                  className="mt-2.5 h-8 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 text-xs text-gray-800 outline-none focus:border-blue-500 focus:bg-white"
+                />
+              </div>
+
+              {/* Action buttons */}
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={refundSubmitting}
+                  onClick={() => {
+                    setRefundResult({ cancelled: true })
+                    onSendMessage?.(`我暂不退单 ${d.order_id} 了，帮我看看能不能直接改期或换机型`)
+                  }}
+                  className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-gray-600 transition hover:bg-gray-50"
+                >
+                  暂不退款 · 咨询改期换机
+                </button>
+                <button
+                  type="button"
+                  disabled={refundSubmitting}
+                  onClick={handleConfirmRefund}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {refundSubmitting ? '正在生成工单…' : '确认提交退款申请'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   if (card.type === 'location_request_card') {
     const requestBrowserLocation = () => {

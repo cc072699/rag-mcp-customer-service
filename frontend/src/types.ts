@@ -26,6 +26,7 @@ export interface UICard {
     | 'handoff_card'
     | 'amap_delivery_card'
     | 'location_request_card'
+    | 'refund_confirm_card'
   data: Record<string, any>
 }
 

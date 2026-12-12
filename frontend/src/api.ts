@@ -268,4 +268,17 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ webhook_url: webhookUrl, send_test: sendTest }),
     }),
+
+  confirmRefund: (payload: {
+    session_id: string
+    order_id: string
+    reason: string
+    note?: string
+    customer_name?: string
+  }) =>
+    req<any>('/api/chat/refund/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 }

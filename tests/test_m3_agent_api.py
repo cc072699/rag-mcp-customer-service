@@ -36,6 +36,18 @@ def test_chat_amap_flash_delivery_and_map_card():
 
 
 def test_chat_high_risk_refund_hitl_and_approval_flow():
+    from backend.app.db.models import AfterSalesTicket, Order
+    from backend.app.db.session import get_db_session
+
+    with get_db_session() as db:
+        ord_row = db.get(Order, "SY-20261208-7720")
+        if ord_row:
+            ord_row.status = "DELIVERED"
+        db.query(AfterSalesTicket).filter(
+            AfterSalesTicket.order_id == "SY-20261208-7720",
+            AfterSalesTicket.status.in_(["OPEN", "PENDING_APPROVAL"]),
+        ).delete()
+
     resp = client.post(
         "/api/chat",
         json={"message": "订单 SY-20261208-7720 的索尼 A7M4 拍摄改期了，我要申请提前退租并退还全额租金！", "session_id": "test-s2"},
@@ -52,6 +64,13 @@ def test_chat_high_risk_refund_hitl_and_approval_flow():
     )
     assert approve.status_code == 200
     assert approve.json()["status"] == "APPROVED"
+
+    # Restore seed state so test is idempotent and does not pollute live demo DB
+    with get_db_session() as db:
+        db.query(AfterSalesTicket).filter(AfterSalesTicket.ticket_id == ticket_id).delete()
+        ord_row = db.get(Order, "SY-20261208-7720")
+        if ord_row:
+            ord_row.status = "DELIVERED"
 
 
 def test_chat_prompt_injection_blocked():
