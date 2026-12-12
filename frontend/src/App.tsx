@@ -1,46 +1,45 @@
 import { useEffect, useState } from 'react'
 import {
-  Activity,
-  BarChart3,
   BookOpen,
   ChevronRight,
+  Database,
   ExternalLink,
   Inbox,
-  Package,
-  ShoppingBag,
-  Users,
+  LayoutDashboard,
+  MessageSquareText,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { api } from './api'
+import { BusinessDataHub } from './components/BusinessDataHub'
 import { ChatWorkbench } from './components/ChatWorkbench'
-import { CustomersAdminView } from './components/CustomersAdminView'
+import { DashboardView } from './components/DashboardView'
 import { FlowMonitorView } from './components/FlowMonitorView'
 import { KnowledgeStudio } from './components/KnowledgeStudio'
 import { McpEvalView } from './components/McpEvalView'
-import { OrdersAdminView } from './components/OrdersAdminView'
-import { ProductsAdminView } from './components/ProductsAdminView'
 import { TicketsView } from './components/TicketsView'
 
-type AdminTab = 'flow' | 'tickets' | 'orders' | 'products' | 'customers' | 'knowledge' | 'eval'
+type AdminTab = 'dashboard' | 'sessions' | 'tickets' | 'knowledge' | 'eval' | 'data'
 
-const TAB_META: Record<AdminTab, { group: string; title: string; subtitle: string }> = {
-  flow: { group: '接待与风控', title: '对话质检与流程监控', subtitle: '查看前台接待明细、工具调用链路与单次响应指标' },
-  tickets: { group: '接待与风控', title: '售后工单与审批', subtitle: '处理高额退款、改址审批与企业团购线索' },
-  orders: { group: '门店与交易', title: '订单管理', subtitle: '全渠道订单履约状态同步与发货门店追踪' },
-  products: { group: '门店与交易', title: '商品与门店库存', subtitle: '维护在售服饰 SKU 及四城直营门店实时现货' },
-  customers: { group: '门店与交易', title: '客户档案', subtitle: '会员等级、消费频次、尺码偏好与收货地址管理' },
-  knowledge: { group: '知识与系统', title: '企业知识库', subtitle: '业务手册、文档切片索引、检索测试与 FAQ 沉淀' },
-  eval: { group: '知识与系统', title: '接口配置与评测', subtitle: '高德地图接入配置、服务运行概览与回归评测' },
+const TAB_META: Record<AdminTab, { group: string; title: string }> = {
+  dashboard: { group: '客服运营', title: '客服运营驾驶舱' },
+  sessions: { group: '客服运营', title: '会话质检与人工接管' },
+  tickets: { group: '客服运营', title: '转人工与审批工单' },
+  knowledge: { group: '知识与策略', title: '知识库与未知学习' },
+  eval: { group: '知识与策略', title: '风控策略与接入评测' },
+  data: { group: '辅助联调', title: '业务数据底座' },
 }
 
 function AdminPortal() {
-  const [adminTab, setAdminTab] = useState<AdminTab>('orders')
+  const [adminTab, setAdminTab] = useState<AdminTab>('dashboard')
   const [pendingHitl, setPendingHitl] = useState(0)
+  const [gapCount, setGapCount] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
 
   const refreshMeta = async () => {
     try {
-      const tk = await api.listTickets()
+      const [tk, dash] = await Promise.all([api.listTickets(), api.getAdminDashboard()])
       setPendingHitl(tk.tickets.filter((t) => t.status === 'PENDING_APPROVAL').length)
+      setGapCount(dash?.kpis?.knowledge_gaps_count || 0)
     } catch {
       // ignore
     }
@@ -55,27 +54,26 @@ function AdminPortal() {
     return () => clearInterval(timer)
   }, [])
 
-  const navGroups: { title: string; items: { id: AdminTab; label: string; icon: any; badge?: number }[] }[] = [
+  const navGroups: { title: string; items: { id: AdminTab; label: string; icon: any; badge?: number; badgeColor?: string }[] }[] = [
     {
-      title: '门店与交易',
+      title: '客服运营',
       items: [
-        { id: 'orders', label: '订单管理', icon: ShoppingBag },
-        { id: 'products', label: '商品与门店库存', icon: Package },
-        { id: 'customers', label: '客户档案', icon: Users },
+        { id: 'dashboard', label: '客服运营驾驶舱', icon: LayoutDashboard },
+        { id: 'sessions', label: '会话质检与接管', icon: MessageSquareText },
+        { id: 'tickets', label: '转人工与审批工单', icon: Inbox, badge: pendingHitl, badgeColor: 'bg-[#f53f3f]' },
       ],
     },
     {
-      title: '接待与风控',
+      title: '知识与策略',
       items: [
-        { id: 'tickets', label: '售后工单与审批', icon: Inbox, badge: pendingHitl },
-        { id: 'flow', label: '对话质检与监控', icon: Activity },
+        { id: 'knowledge', label: '知识库与未知学习', icon: BookOpen, badge: gapCount, badgeColor: 'bg-[#ff7d00]' },
+        { id: 'eval', label: '风控策略与评测', icon: SlidersHorizontal },
       ],
     },
     {
-      title: '知识与系统',
+      title: '辅助业务数据',
       items: [
-        { id: 'knowledge', label: '企业知识库', icon: BookOpen },
-        { id: 'eval', label: '接口配置与评测', icon: BarChart3 },
+        { id: 'data', label: '业务数据底座', icon: Database },
       ],
     },
   ]
@@ -91,7 +89,7 @@ function AdminPortal() {
             轻
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold tracking-tight text-white">轻棉语商家中心</div>
+            <div className="truncate text-[14px] font-semibold tracking-tight text-white">轻棉语智能客服台</div>
           </div>
         </div>
 
@@ -116,14 +114,20 @@ function AdminPortal() {
                       }`}
                     >
                       {active && (
-                        <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-[#165dff]" />
+                        <span className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r bg-[#165dff]" />
                       )}
                       <span className="flex items-center gap-2.5">
-                        <Icon className={`h-4 w-4 ${active ? 'text-[#4080ff]' : 'text-[#6b7280] group-hover:text-[#d1d5db]'}`} />
+                        <Icon
+                          className={`h-4 w-4 ${active ? 'text-[#4080ff]' : 'text-[#6b7280] group-hover:text-[#d1d5db]'}`}
+                        />
                         {item.label}
                       </span>
                       {item.badge !== undefined && item.badge > 0 && (
-                        <span className="tabular-nums rounded-full bg-[#f53f3f] px-1.5 py-0.5 text-[11px] font-medium leading-none text-white">
+                        <span
+                          className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none text-white ${
+                            item.badgeColor || 'bg-[#f53f3f]'
+                          }`}
+                        >
                           {item.badge}
                         </span>
                       )}
@@ -139,16 +143,15 @@ function AdminPortal() {
           <div className="flex items-center justify-between rounded-md bg-white/[0.04] px-2.5 py-2 text-[12px]">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#00b42a]" />
-              <span className="text-[#d1d5db]">四城门店在线</span>
+              <span className="text-[#d1d5db]">智能接待引擎在线</span>
             </div>
-            <span className="font-mono text-[11px] text-[#6b7280]">v1.2</span>
+            <span className="font-mono text-[11px] text-[#6b7280]">v1.3</span>
           </div>
         </div>
       </aside>
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Global Top Header */}
         <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#e5e6eb] bg-white px-6">
           <div className="flex items-center gap-1.5 text-[13px]">
             <span className="text-[#86909c]">{currentMeta.group}</span>
@@ -169,25 +172,25 @@ function AdminPortal() {
             <div className="h-4 w-px bg-[#e5e6eb]" />
             <div className="flex items-center gap-2">
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#e8f3ff] text-[12px] font-semibold text-[#165dff]">
-                店
+                客
               </div>
               <div className="text-[12px] leading-tight">
-                <div className="font-medium text-[#1d2129]">运营店长</div>
-                <div className="text-[11px] text-[#86909c]">全国直营总控</div>
+                <div className="font-medium text-[#1d2129]">客服主管</div>
+                <div className="text-[11px] text-[#86909c]">智能客服运营</div>
               </div>
             </div>
           </div>
         </header>
 
-        {/* Active Page Canvas */}
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {adminTab === 'flow' && <FlowMonitorView refreshSignal={refreshTick} />}
+          {adminTab === 'dashboard' && (
+            <DashboardView refreshSignal={refreshTick} onNavigate={(t) => setAdminTab(t)} />
+          )}
+          {adminTab === 'sessions' && <FlowMonitorView refreshSignal={refreshTick} />}
           {adminTab === 'tickets' && <TicketsView refreshSignal={refreshTick} />}
-          {adminTab === 'orders' && <OrdersAdminView />}
-          {adminTab === 'products' && <ProductsAdminView />}
-          {adminTab === 'customers' && <CustomersAdminView />}
           {adminTab === 'knowledge' && <KnowledgeStudio />}
           {adminTab === 'eval' && <McpEvalView />}
+          {adminTab === 'data' && <BusinessDataHub />}
         </main>
       </div>
     </div>

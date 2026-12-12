@@ -9,11 +9,19 @@ const CAT_LABELS: Record<string, string> = {
   injection_defense: '安全防注入拦截',
 }
 
-type SubTab = 'eval' | 'amap' | 'tools'
+type SubTab = 'policy' | 'eval' | 'amap' | 'tools'
 
 export function McpEvalView() {
-  const [subTab, setSubTab] = useState<SubTab>('eval')
-  const [overview, setOverview] = useState<any>(null)
+  const [subTab, setSubTab] = useState<SubTab>('policy')
+  const [policy, setPolicy] = useState({
+    hitl_refund_threshold_cny: 300,
+    rag_confidence_threshold: 0.21,
+    daily_token_budget: 200000,
+    auto_escalate_negative: true,
+  })
+  const [savingPolicy, setSavingPolicy] = useState(false)
+  const [policyMsg, setPolicyMsg] = useState<string | null>(null)
+
   const [evalReport, setEvalReport] = useState<any>(null)
   const [runningEval, setRunningEval] = useState(false)
   const [mcpInfo, setMcpInfo] = useState<any>(null)
@@ -27,13 +35,13 @@ export function McpEvalView() {
   const [amapMsg, setAmapMsg] = useState<string | null>(null)
 
   const loadAll = async () => {
-    const [ov, rep, mcp, integ] = await Promise.all([
-      api.analyticsOverview(),
+    const [pol, rep, mcp, integ] = await Promise.all([
+      api.getAdminPolicy(),
       api.getEvalReport(),
       api.listMcpServers(),
       api.getIntegrations(),
     ])
-    setOverview(ov)
+    if (pol.policy) setPolicy(pol.policy)
     setEvalReport(rep.has_report ? rep.report : null)
     setMcpInfo(mcp)
     setIntegrations(integ)
@@ -42,6 +50,20 @@ export function McpEvalView() {
   useEffect(() => {
     loadAll()
   }, [])
+
+  const handleSavePolicy = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingPolicy(true)
+    setPolicyMsg(null)
+    try {
+      const res = await api.updateAdminPolicy(policy)
+      setPolicy(res.policy)
+      setPolicyMsg('客服风控与检索策略已持久化落库，前台对话下一轮即刻生效')
+      setTimeout(() => setPolicyMsg(null), 3500)
+    } finally {
+      setSavingPolicy(false)
+    }
+  }
 
   const handleSaveAmapKey = async () => {
     if (!amapKeyInput.trim()) return
@@ -68,7 +90,6 @@ export function McpEvalView() {
     try {
       const res = await api.runEval()
       setEvalReport(res.report)
-      setOverview(await api.analyticsOverview())
     } finally {
       setRunningEval(false)
     }
@@ -112,59 +133,14 @@ export function McpEvalView() {
 
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden p-5">
-      {/* KPI Strip */}
-      {overview && (
-        <div className="mb-4 grid shrink-0 grid-cols-2 gap-3.5 lg:grid-cols-4">
-          <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-            <div className="text-[12px] text-[#86909c]">单次接待成本 / 人工基准</div>
-            <div className="tabular-nums mt-1.5 flex items-baseline gap-2">
-              <span className="text-[22px] font-semibold leading-none text-[#1d2129]">
-                ¥{overview.avg_cost_cny.toFixed(4)}
-              </span>
-              <span className="text-[12px] text-[#86909c] line-through">¥{overview.human_cost_benchmark_cny}</span>
-            </div>
-            <div className="mt-1.5 text-[11px] text-[#86909c]">累计接待 {overview.total_turns} 次</div>
-          </div>
-          <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-            <div className="text-[12px] text-[#86909c]">平均响应耗时</div>
-            <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">
-              {overview.avg_latency_ms} <span className="text-[13px] font-normal text-[#86909c]">ms</span>
-            </div>
-            <div className="mt-1.5 text-[11px] text-[#86909c]">缓存命中 {overview.cache_hits} 次</div>
-          </div>
-          <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-            <div className="text-[12px] text-[#86909c]">知识库索引规模</div>
-            <div className="tabular-nums mt-1.5 text-[22px] font-semibold leading-none text-[#1d2129]">
-              {overview.docs_count} <span className="text-[13px] font-normal text-[#86909c]">篇</span> / {overview.chunks_count}{' '}
-              <span className="text-[13px] font-normal text-[#86909c]">段</span>
-            </div>
-            <div className="mt-1.5 text-[11px] text-[#86909c]">工单沉淀回流 {overview.reflowed_count} 次</div>
-          </div>
-          <div className="rounded-lg border border-[#e5e6eb] bg-white px-4 py-3.5">
-            <div className="text-[12px] text-[#86909c]">高德地图 MCP 状态</div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold leading-none text-[#1d2129]">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  integrations?.amap_configured ? 'bg-[#00b42a]' : 'bg-[#ff7d00]'
-                }`}
-              />
-              {integrations?.amap_configured ? '已配置实时接入' : '内置坐标兜底'}
-            </div>
-            <div className="mt-2 text-[11px] text-[#86909c]">
-              {integrations?.amap_configured ? integrations.amap_key_masked : '可在「高德地图接入」页热配置'}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tabbed Panel */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-[#e5e6eb] bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e6eb] px-5">
           <div className="flex items-center gap-6">
             {[
+              { id: 'policy', label: '风控与转人工策略' },
+              { id: 'amap', label: '模型与外部接口接入' },
               { id: 'eval', label: '自动化质量评测' },
-              { id: 'amap', label: '高德地图接入配置' },
-              { id: 'tools', label: 'MCP 接口调试台' },
+              { id: 'tools', label: 'MCP 工具调试台' },
             ].map((t) => {
               const active = subTab === t.id
               return (
@@ -194,7 +170,188 @@ export function McpEvalView() {
           )}
         </div>
 
-        {/* Tab 1: Regression Evaluation */}
+        {/* Tab 1: Live Runtime Policy Configuration */}
+        {subTab === 'policy' && (
+          <div className="flex-1 overflow-y-auto p-6">
+            <form onSubmit={handleSavePolicy} className="mx-auto max-w-2xl space-y-5">
+              <div>
+                <h3 className="text-[14px] font-medium text-[#1d2129]">实时生效风控与转人工规则</h3>
+                <p className="mt-1 text-[12px] text-[#86909c]">
+                  所有参数持久化存储于本地数据库，保存后立即作用于线上客服编排与混合检索引擎，无需重启服务。
+                </p>
+              </div>
+
+              {policyMsg && (
+                <div className="rounded-md border border-[#aff0b5] bg-[#e8ffea] px-3.5 py-2 text-[12px] text-[#009a29]">
+                  {policyMsg}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-md border border-[#e5e6eb] p-4">
+                  <label className="block text-[13px] font-medium text-[#1d2129]">大额退款人工审批红线（元）</label>
+                  <p className="mt-1 text-[11px] text-[#86909c]">超过此金额的退款申请自动挂起，需店长在工单中心人工批准</p>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50000}
+                    step={50}
+                    value={policy.hitl_refund_threshold_cny}
+                    onChange={(e) => setPolicy({ ...policy, hitl_refund_threshold_cny: Number(e.target.value) })}
+                    className="tabular-nums mt-3 h-9 w-full rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-3 font-mono text-[13px] outline-none focus:border-[#165dff] focus:bg-white"
+                  />
+                </div>
+
+                <div className="rounded-md border border-[#e5e6eb] p-4">
+                  <label className="block text-[13px] font-medium text-[#1d2129]">知识库最低答复置信度</label>
+                  <p className="mt-1 text-[11px] text-[#86909c]">召回得分低于该值且无业务工具命中时触发拒答，防幻觉</p>
+                  <input
+                    type="number"
+                    min={0.05}
+                    max={0.9}
+                    step={0.01}
+                    value={policy.rag_confidence_threshold}
+                    onChange={(e) => setPolicy({ ...policy, rag_confidence_threshold: Number(e.target.value) })}
+                    className="tabular-nums mt-3 h-9 w-full rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-3 font-mono text-[13px] outline-none focus:border-[#165dff] focus:bg-white"
+                  />
+                </div>
+
+                <div className="rounded-md border border-[#e5e6eb] p-4">
+                  <label className="block text-[13px] font-medium text-[#1d2129]">每日模型 Token 预算上限</label>
+                  <p className="mt-1 text-[11px] text-[#86909c]">达到上限后自动切换本地确定性应答，防止公网刷爆账单</p>
+                  <input
+                    type="number"
+                    min={10000}
+                    max={5000000}
+                    step={10000}
+                    value={policy.daily_token_budget}
+                    onChange={(e) => setPolicy({ ...policy, daily_token_budget: Number(e.target.value) })}
+                    className="tabular-nums mt-3 h-9 w-full rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-3 font-mono text-[13px] outline-none focus:border-[#165dff] focus:bg-white"
+                  />
+                </div>
+
+                <div className="flex flex-col justify-between rounded-md border border-[#e5e6eb] p-4">
+                  <div>
+                    <div className="text-[13px] font-medium text-[#1d2129]">负面情绪自动升级转人工</div>
+                    <p className="mt-1 text-[11px] text-[#86909c]">识别到客户强烈不满、投诉等情绪时自动建单提醒主管</p>
+                  </div>
+                  <label className="mt-3 flex cursor-pointer items-center gap-2 text-[13px] text-[#1d2129]">
+                    <input
+                      type="checkbox"
+                      checked={policy.auto_escalate_negative}
+                      onChange={(e) => setPolicy({ ...policy, auto_escalate_negative: e.target.checked })}
+                      className="h-4 w-4 accent-[#165dff]"
+                    />
+                    <span>{policy.auto_escalate_negative ? '已启用自动升级' : '已关闭'}</span>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingPolicy}
+                className="h-9 rounded-md bg-[#165dff] px-5 text-[13px] font-medium text-white hover:bg-[#0e42d2] disabled:opacity-50"
+              >
+                {savingPolicy ? '保存中…' : '保存并立即生效'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Tab 2: Models & External Integrations */}
+        {subTab === 'amap' && (
+          <div className="flex-1 overflow-y-auto p-6">
+            <div className="mx-auto max-w-2xl space-y-6">
+              {/* Live Model Gateway Status */}
+              <div className="rounded-md border border-[#e5e6eb] p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-[13px] font-medium text-[#1d2129]">大模型多路容灾路由状态</span>
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#009a29]">
+                    <span
+                      className={`h-2 w-2 rounded-full ${integrations?.llm_live ? 'bg-[#00b42a]' : 'bg-[#ff7d00]'}`}
+                    />
+                    {integrations?.llm_live ? '真实大模型在线' : '本地确定性演示模式'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-3 text-[12px]">
+                  <div className="rounded bg-[#f7f8fa] p-2.5">
+                    <div className="text-[11px] text-[#86909c]">轻量主模型</div>
+                    <div className="mt-0.5 truncate font-mono font-medium text-[#1d2129]">
+                      {integrations?.llm_fast_model || '--'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#f7f8fa] p-2.5">
+                    <div className="text-[11px] text-[#86909c]">强推理模型</div>
+                    <div className="mt-0.5 truncate font-mono font-medium text-[#1d2129]">
+                      {integrations?.llm_strong_model || '--'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#f7f8fa] p-2.5">
+                    <div className="text-[11px] text-[#86909c]">备用容灾模型</div>
+                    <div className="mt-0.5 truncate font-mono font-medium text-[#1d2129]">
+                      {integrations?.llm_fallback_model || '未配置'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Amap Official MCP Hot-Config */}
+              <div className="rounded-md border border-[#e5e6eb] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13px] font-medium text-[#1d2129]">高德地图官方 MCP（Streamable HTTP）</span>
+                  <span className="text-[12px] text-[#4e5969]">
+                    {integrations?.amap_configured ? `已配置 ${integrations.amap_key_masked}` : '内置门店坐标兜底'}
+                  </span>
+                </div>
+                <p className="text-[12px] text-[#86909c]">
+                  填写在高德开放平台申请的「Web服务」Key，保存后即时热生效，内置 30 分钟地理与天气缓存。
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={amapKeyInput}
+                    onChange={(e) => setAmapKeyInput(e.target.value)}
+                    placeholder="输入 32 位高德 Web服务 Key"
+                    className="h-9 flex-1 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-3 font-mono text-[13px] outline-none focus:border-[#165dff] focus:bg-white"
+                  />
+                  <button
+                    disabled={savingAmap || !amapKeyInput.trim()}
+                    onClick={handleSaveAmapKey}
+                    className="h-9 rounded-md bg-[#165dff] px-4 text-[13px] font-medium text-white hover:bg-[#0e42d2] disabled:opacity-50"
+                  >
+                    {savingAmap ? '连通测试中…' : '保存并测试'}
+                  </button>
+                </div>
+                {amapMsg && (
+                  <div className="rounded-md border border-[#bedaff] bg-[#e8f3ff] px-3 py-2 text-[12px] text-[#165dff]">
+                    {amapMsg}
+                  </div>
+                )}
+              </div>
+
+              {/* MCP Client Snippet */}
+              <div className="rounded-md border border-[#e5e6eb] bg-[#fafbfc] p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[12px] font-medium text-[#1d2129]">标准 MCP 客户端挂载配置</span>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(mcpSnippet)
+                      setCopied(true)
+                      setTimeout(() => setCopied(false), 2000)
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-[#e5e6eb] bg-white px-2.5 py-1 text-[11px] text-[#4e5969] hover:border-[#c9cdd4]"
+                  >
+                    <Copy className="h-3 w-3" /> {copied ? '已复制' : '复制配置'}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded border border-[#e5e6eb] bg-white p-3 font-mono text-[11px] text-[#4e5969]">
+                  {mcpSnippet}
+                </pre>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Regression Evaluation */}
         {subTab === 'eval' && (
           <div className="flex-1 overflow-y-auto p-5">
             {!evalReport ? (
@@ -267,62 +424,7 @@ export function McpEvalView() {
           </div>
         )}
 
-        {/* Tab 2: Amap Configuration */}
-        {subTab === 'amap' && (
-          <div className="flex-1 overflow-y-auto p-6">
-            <div className="mx-auto max-w-2xl space-y-5">
-              <div>
-                <h3 className="text-[14px] font-medium text-[#1d2129]">高德地图官方 MCP（Streamable HTTP）</h3>
-                <p className="mt-1 text-[12px] text-[#86909c]">
-                  填写在高德开放平台申请的「Web服务」Key，保存后即时热生效，内置 30 分钟地理与天气缓存，避免重复消耗配额。
-                </p>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  value={amapKeyInput}
-                  onChange={(e) => setAmapKeyInput(e.target.value)}
-                  placeholder="输入 32 位高德 Web服务 Key"
-                  className="h-9 flex-1 rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-3 font-mono text-[13px] outline-none focus:border-[#165dff] focus:bg-white"
-                />
-                <button
-                  disabled={savingAmap || !amapKeyInput.trim()}
-                  onClick={handleSaveAmapKey}
-                  className="h-9 rounded-md bg-[#165dff] px-4 text-[13px] font-medium text-white hover:bg-[#0e42d2] disabled:opacity-50"
-                >
-                  {savingAmap ? '测试连通中…' : '保存并测试'}
-                </button>
-              </div>
-
-              {amapMsg && (
-                <div className="rounded-md border border-[#bedaff] bg-[#e8f3ff] px-3.5 py-2.5 text-[12px] text-[#165dff]">
-                  {amapMsg}
-                </div>
-              )}
-
-              <div className="rounded-md border border-[#e5e6eb] bg-[#fafbfc] p-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[12px] font-medium text-[#1d2129]">标准 MCP 客户端挂载配置</span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(mcpSnippet)
-                      setCopied(true)
-                      setTimeout(() => setCopied(false), 2000)
-                    }}
-                    className="inline-flex items-center gap-1 rounded border border-[#e5e6eb] bg-white px-2.5 py-1 text-[11px] text-[#4e5969] hover:border-[#c9cdd4]"
-                  >
-                    <Copy className="h-3 w-3" /> {copied ? '已复制' : '复制配置'}
-                  </button>
-                </div>
-                <pre className="overflow-x-auto rounded border border-[#e5e6eb] bg-white p-3 font-mono text-[11px] text-[#4e5969]">
-                  {mcpSnippet}
-                </pre>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Tab 3: MCP Tool Playground */}
+        {/* Tab 4: MCP Tool Playground */}
         {subTab === 'tools' && (
           <div className="flex-1 overflow-y-auto p-5">
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -363,7 +465,7 @@ export function McpEvalView() {
               </div>
 
               <div className="lg:col-span-5">
-                <div className="mb-2.5 text-[12px] font-medium text-[#4e5969]">已加载业务规则集</div>
+                <div className="mb-2.5 text-[12px] font-medium text-[#4e5969]">已加载场景规则集</div>
                 <div className="divide-y divide-[#f0f1f5] rounded-md border border-[#e5e6eb]">
                   {(mcpInfo?.skills || []).map((sk: any) => (
                     <div key={sk.name} className="flex items-center justify-between px-3.5 py-2.5 text-[12px]">

@@ -7,13 +7,17 @@ const SOURCE_LABEL: Record<string, string> = {
   local_md: '官方手册',
   uploaded: '上传文档',
   feishu_wiki: '飞书知识库',
-  reflow_faq: '工单沉淀',
+  reflow_faq: '人工沉淀',
 }
 
-type SubTab = 'docs' | 'search' | 'faq'
+type SubTab = 'gaps' | 'docs' | 'search' | 'faq'
 
 export function KnowledgeStudio() {
-  const [subTab, setSubTab] = useState<SubTab>('docs')
+  const [subTab, setSubTab] = useState<SubTab>('gaps')
+  const [gaps, setGaps] = useState<any[]>([])
+  const [thresholdPct, setThresholdPct] = useState(21)
+  const [editingGapKey, setEditingGapKey] = useState<string | null>(null)
+  const [gapAnswer, setGapAnswer] = useState('')
   const [docs, setDocs] = useState<KnowledgeDocItem[]>([])
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
   const [chunks, setChunks] = useState<any[]>([])
@@ -24,17 +28,19 @@ export function KnowledgeStudio() {
   const [faqA, setFaqA] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
 
-  const loadDocs = async () => {
-    const [d, f] = await Promise.all([api.listDocs(), api.feishuStatus()])
+  const loadAll = async () => {
+    const [d, f, g] = await Promise.all([api.listDocs(), api.feishuStatus(), api.listKnowledgeGaps()])
     setDocs(d.docs)
     setFeishuInfo(f)
+    setGaps(g.gaps || [])
+    setThresholdPct(g.threshold_pct || 21)
     if (!selectedDocId && d.docs.length > 0) {
       handleSelectDoc(d.docs[0].doc_id)
     }
   }
 
   useEffect(() => {
-    loadDocs()
+    loadAll()
   }, [])
 
   const showNotice = (msg: string) => {
@@ -54,14 +60,13 @@ export function KnowledgeStudio() {
     const res = await api.uploadDoc(file)
     showNotice(`文档「${res.title}」已入库，共生成 ${res.chunk_count} 个检索分段`)
     e.target.value = ''
-    loadDocs()
+    loadAll()
   }
 
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (!searchQuery.trim()) return
-    const res = await api.searchDebug(searchQuery, 5)
-    setSearchResult(res)
+    setSearchResult(await api.searchDebug(searchQuery, 5))
   }
 
   const handleReflowFaq = async (e: React.FormEvent) => {
@@ -71,13 +76,22 @@ export function KnowledgeStudio() {
     setFaqQ('')
     setFaqA('')
     showNotice('新 FAQ 条目已保存并完成实时索引')
-    loadDocs()
+    loadAll()
+  }
+
+  const handleResolveGap = async (gap: any) => {
+    if (!gapAnswer.trim()) return
+    await api.resolveKnowledgeGap(gap.source_type, gap.source_id, gap.question, gapAnswer.trim())
+    setEditingGapKey(null)
+    setGapAnswer('')
+    showNotice(`已将「${gap.question.slice(0, 20)}…」补录至知识库并实时生效`)
+    loadAll()
   }
 
   const handleFeishuSync = async () => {
     const res = await api.feishuSync()
     showNotice(res.ok ? `已从飞书知识库同步 ${res.synced} 篇文档` : res.message)
-    if (res.ok) loadDocs()
+    if (res.ok) loadAll()
   }
 
   const handleDelete = async (docId: string) => {
@@ -86,7 +100,7 @@ export function KnowledgeStudio() {
       setSelectedDocId(null)
       setChunks([])
     }
-    loadDocs()
+    loadAll()
   }
 
   const selectedDoc = docs.find((d) => d.doc_id === selectedDocId) || null
@@ -104,7 +118,8 @@ export function KnowledgeStudio() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e5e6eb] px-5">
           <div className="flex items-center gap-6">
             {[
-              { id: 'docs', label: `文档与切片管理 (${docs.length})` },
+              { id: 'gaps', label: `未知问题与知识缺口 (${gaps.length})` },
+              { id: 'docs', label: `文档与切片 (${docs.length})` },
               { id: 'search', label: '混合检索测试' },
               { id: 'faq', label: '快捷录入 FAQ' },
             ].map((t) => {
@@ -139,7 +154,98 @@ export function KnowledgeStudio() {
           </div>
         </div>
 
-        {/* Tab 1: Document & Chunks Explorer */}
+        {/* Tab 1: Knowledge Gaps & Self-Learning */}
+        {subTab === 'gaps' && (
+          <div className="flex-1 overflow-y-auto p-5">
+            <div className="mb-3.5 flex items-center justify-between text-[12px] text-[#86909c]">
+              <span>
+                自动收集客户点踩反馈及知识置信度低于 <strong className="text-[#1d2129]">{thresholdPct}%</strong> 的未命中提问，补录标准答案后立即重建索引生效
+              </span>
+            </div>
+
+            {gaps.length === 0 ? (
+              <div className="rounded-md border border-dashed border-[#d9dce2] py-14 text-center text-[13px] text-[#86909c]">
+                当前暂无待补录的未知问题或点踩反馈，知识库覆盖度良好
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {gaps.map((g) => {
+                  const gKey = `${g.source_type}-${g.source_id}`
+                  const isEditing = editingGapKey === gKey
+                  return (
+                    <div key={gKey} className="rounded-md border border-[#e5e6eb] bg-white p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-[12px]">
+                            <span
+                              className={`inline-flex items-center gap-1.5 font-medium ${
+                                g.source_type === 'feedback' ? 'text-[#f53f3f]' : 'text-[#d25f00]'
+                              }`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  g.source_type === 'feedback' ? 'bg-[#f53f3f]' : 'bg-[#ff7d00]'
+                                }`}
+                              />
+                              {g.reason}
+                            </span>
+                            <span className="text-[#86909c]">· {g.customer_name}</span>
+                            <span className="tabular-nums font-mono text-[11px] text-[#86909c]">{g.created_at}</span>
+                          </div>
+                          <div className="mt-1.5 text-[14px] font-medium text-[#1d2129]">{g.question}</div>
+                          <div className="mt-1 line-clamp-2 text-[12px] text-[#86909c]">
+                            当时回复：{g.current_reply}
+                          </div>
+                        </div>
+
+                        {!isEditing && (
+                          <button
+                            onClick={() => {
+                              setEditingGapKey(gKey)
+                              setGapAnswer('')
+                            }}
+                            className="shrink-0 rounded-md border border-[#165dff] bg-white px-3 py-1.5 text-[12px] font-medium text-[#165dff] hover:bg-[#f2f6ff]"
+                          >
+                            补录标准答案
+                          </button>
+                        )}
+                      </div>
+
+                      {isEditing && (
+                        <div className="mt-3 space-y-2.5 border-t border-[#f0f1f5] pt-3">
+                          <textarea
+                            rows={3}
+                            value={gapAnswer}
+                            onChange={(e) => setGapAnswer(e.target.value)}
+                            placeholder="输入运营审核后的标准答复口径，保存后立即写入知识库…"
+                            className="w-full rounded-md border border-[#e5e6eb] bg-[#f7f8fa] p-2.5 text-[13px] text-[#1d2129] outline-none focus:border-[#165dff] focus:bg-white"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => handleResolveGap(g)}
+                              disabled={!gapAnswer.trim()}
+                              className="h-8 rounded-md bg-[#165dff] px-4 text-[12px] font-medium text-white hover:bg-[#0e42d2] disabled:opacity-50"
+                            >
+                              保存入库并消除缺口
+                            </button>
+                            <button
+                              onClick={() => setEditingGapKey(null)}
+                              className="h-8 rounded-md border border-[#e5e6eb] px-3 text-[12px] text-[#4e5969] hover:bg-[#f7f8fa]"
+                            >
+                              取消
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Document & Chunks Explorer */}
         {subTab === 'docs' && (
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="w-[340px] shrink-0 divide-y divide-[#f0f1f5] overflow-y-auto border-r border-[#e5e6eb]">
@@ -188,12 +294,10 @@ export function KnowledgeStudio() {
                 </div>
               ) : (
                 <div className="mx-auto max-w-3xl">
-                  <div className="mb-3 flex items-center justify-between">
-                    <div>
-                      <div className="text-[14px] font-medium text-[#1d2129]">{selectedDoc.title}</div>
-                      <div className="mt-0.5 text-[12px] text-[#86909c]">
-                        标题与表格感知父子切片 · 共 {chunks.length} 段
-                      </div>
+                  <div className="mb-3">
+                    <div className="text-[14px] font-medium text-[#1d2129]">{selectedDoc.title}</div>
+                    <div className="mt-0.5 text-[12px] text-[#86909c]">
+                      标题与表格感知父子切片 · 共 {chunks.length} 段
                     </div>
                   </div>
                   <div className="space-y-2.5">
@@ -219,7 +323,7 @@ export function KnowledgeStudio() {
           </div>
         )}
 
-        {/* Tab 2: Hybrid Search Debugger */}
+        {/* Tab 3: Hybrid Search Debugger */}
         {subTab === 'search' && (
           <div className="flex-1 overflow-y-auto p-5">
             <div className="mx-auto max-w-3xl">
@@ -265,7 +369,8 @@ export function KnowledgeStudio() {
                           Top {idx + 1} · {h.section_path}
                         </span>
                         <span className="tabular-nums font-mono text-[11px] text-[#86909c]">
-                          BM25 {h.bm25_score.toFixed(2)} · Vec {h.vector_score.toFixed(3)} · 置信 {(h.confidence * 100).toFixed(1)}%
+                          BM25 {h.bm25_score.toFixed(2)} · Vec {h.vector_score.toFixed(3)} · 置信{' '}
+                          {(h.confidence * 100).toFixed(1)}%
                         </span>
                       </div>
                       <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-[#4e5969]">{h.content}</p>
@@ -277,7 +382,7 @@ export function KnowledgeStudio() {
           </div>
         )}
 
-        {/* Tab 3: Quick FAQ Entry */}
+        {/* Tab 4: Quick FAQ Entry */}
         {subTab === 'faq' && (
           <div className="flex-1 overflow-y-auto p-6">
             <form onSubmit={handleReflowFaq} className="mx-auto max-w-xl space-y-4">

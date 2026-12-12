@@ -164,4 +164,26 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ available_qty: availableQty }),
     }),
+  getAdminDashboard: () => req<any>('/api/admin/dashboard'),
+  listAdminSessions: (limit = 40) => req<{ sessions: any[] }>(`/api/admin/sessions?limit=${limit}`),
+  sendHumanReply: (sessionId: string, reply: string, operatorName = '人工客服坐席') =>
+    req<any>(`/api/admin/sessions/${encodeURIComponent(sessionId)}/reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reply, operator_name: operatorName }),
+    }),
+  listKnowledgeGaps: () => req<{ gaps: any[]; threshold_pct: number }>('/api/admin/knowledge-gaps'),
+  resolveKnowledgeGap: (sourceType: 'log' | 'feedback', sourceId: number, question: string, answer: string) =>
+    req<any>('/api/admin/knowledge-gaps/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_type: sourceType, source_id: sourceId, question, answer }),
+    }),
+  getAdminPolicy: () => req<{ policy: any }>('/api/admin/policy'),
+  updateAdminPolicy: (payload: Record<string, any>) =>
+    req<{ ok: boolean; policy: any }>('/api/admin/policy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 }
