@@ -417,6 +417,15 @@ def run_agent_turn(
         order_id = _extract_last_session_order_id(session_id)
 
     sku = _extract_sku(user_query)
+    if not sku and history and (
+        any(k in q_low for k in ["多少钱", "租金", "价格", "几折", "安心保", "库存", "现货", "有货", "下单", "租"])
+        or bool(_RENT_DAYS_RE.search(user_query))
+    ):
+        for msg in reversed(history[-4:]):
+            found_sku = _extract_sku(msg.get("content", ""))
+            if found_sku:
+                sku = found_sku
+                break
     store_filter = _extract_store_filter(user_query)
 
     wants_refund = any(k in q_low for k in ["退款", "退租", "退押金", "退货", "退钱", "取消订单", "refund"])

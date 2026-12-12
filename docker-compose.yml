@@ -1,7 +1,7 @@
 services:
-  shoppulse:
+  shenyu-rental-cs:
     build: .
-    container_name: shoppulse-ai
+    container_name: shenyu-rental-cs
     restart: unless-stopped
     ports:
       - "8000:8000"

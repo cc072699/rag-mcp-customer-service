@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "shoppulse-ai-agent"
-version = "1.0.0"
-description = "ShopPulse AI — Enterprise After-Sales & Operations Agent Platform (Hybrid RAG + Skills + Standard MCP + HITL + Eval)"
+name = "shenyu-rental-cs"
+version = "1.5.0"
+description = "深域租机智能客服平台 — 3C 数码影像同城租赁 Hybrid RAG + 标准 MCP + HITL + 飞书生态协同系统"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

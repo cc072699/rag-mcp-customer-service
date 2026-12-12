@@ -12,8 +12,10 @@
 - **客户在线咨询端（`/`）**
   - 真人器材顾问形态（大字号 15px、多轮上下文对话、SQLite 持久化会话历史，刷新不丢失）。
   - 内置 **12 款在租器材目录侧滑抽屉**（大疆 Pocket 3、索尼 A7M4、富士 X100VI、三星 S24 Ultra 演唱会神器、大疆 Air 3S、MacBook Pro 14 等独立棚拍图、日租/周租价与实时可租台数，一键发起租借咨询）。
-  - **实时人机协同**：运营主管在 `/admin` 发送人工坐席回复后，客户前台每 4 秒自动同步，实时展示「人工客服坐席 · 已接入」消息气泡。
-  - **Generative UI 业务卡片**：浏览器 GPS 定位授权卡、高德街道互动地图与同城 2 小时闪送测距卡（含天气防潮/续航提示）、租赁订单卡、顺丰/闪送轨迹与超时赔付卡、四城门店可租档期卡、退租审批与企业团租交付卡。
+  - **实时人机协同与 3 分钟超时自退**：客户可点击「转人工客服」或口头触发转人工，后台坐席介入后 **AI 彻底静音不再抢答**；双方任一方发消息重置 3 分钟倒计时，超时无新消息自动切回 AI 顾问，客户与坐席均可随时自主关闭人工。
+  - **交互式退款确认与审批结果主动推送**：客户提出退款时自动锁定上下文订单并弹出「退租/退款申请确认单」（按未发货/在途/已签收自动区分秒退或拦截审批，防重复建单）；主管在后台填写审批/驳回意见后，结果自动**实时推送到客户聊天框**，同时原地更新飞书多维表格。
+  - **合规小程序下单引导卡**：客服窗口不代扣款，涉及下单时自动核算阶梯价与 15% 安心保，弹出合规引导卡前往官方小程序完成实名与芝麻信用免押下单。
+  - **Generative UI 业务卡片**：浏览器 GPS 定位授权卡、高德街道互动地图与同城 2 小时闪送测距卡、租赁订单卡、顺丰/闪送轨迹与超时赔付卡、四城门店可租档期卡、实时工单进度卡、退租审批与企业团租交付卡。
 - **智能客服运营后台（`/admin`）**
   - **运营驾驶舱（默认首页）**：100% 聚合 SQLite 真实数据，SVG 环形效能仪表盘（智能自主解决率、MCP 业务工具闭环率）、咨询意图分布、客户情绪分布、单次耗时/成本与近期异常预警。
   - **会话质检与人工接管**：按 `session_id` 聚合多轮完整对话，三栏联动查看每轮模型、置信度与 MCP 调用入参/出参，并支持直接发送人工坐席回复接管客户会话。
@@ -39,7 +41,7 @@ flowchart TB
         Skill["场景规范渐进加载\nskills/*/SKILL.md + 精确租金核算器"]
         Router["多模型容灾路由\nFast / Strong / Fallback Key · TTL 缓存 · 预算守卫"]
         RAG["自研 Hybrid RAG 引擎\n标题表格感知父子切片 · BM25 + 512维语义向量/外接Embedding + RRF"]
-        MCP["标准 MCP Server (mcp SDK: shenyu-rental)\nquery_amap_delivery · query_order · query_shipment\nquery_inventory · create_aftersales_ticket · search_knowledge_base"]
+        MCP["标准 MCP Server (stdio + POST /mcp Streamable HTTP)\nquery_amap_delivery · query_order · query_shipment · query_ticket\nquery_inventory · create_aftersales_ticket · search_knowledge_base"]
     end
 
     subgraph External["数据与外部服务"]
@@ -108,7 +110,16 @@ docker compose up -d --build
 
 ---
 
-## 标准 MCP Server 独立挂载
+## 标准 MCP Server 独立挂载（支持 stdio 与 Streamable HTTP）
+
+**方式一：Streamable HTTP JSON-RPC 2.0（推荐，支持 Cursor / Claude / Dify / Coze 及本系统远程 MCP 网关）**
+
+```text
+POST http://<your-host>:8000/mcp
+支持标准协议：initialize -> tools/list (7 个业务工具) -> tools/call
+```
+
+**方式二：本地 stdio 挂载**
 
 ```json
 {

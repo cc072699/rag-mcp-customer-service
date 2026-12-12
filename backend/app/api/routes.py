@@ -209,17 +209,62 @@ def decide_ticket(ticket_id: str, req: TicketDecisionRequest):
             tk.resolution_note = req.resolution_note or "人工坐席已处理闭环。"
         tk.updated_at = now
         db.flush()
+        status_cn_map = {
+            "APPROVED": "已批准执行",
+            "REJECTED": "已驳回",
+            "RESOLVED": "已完结",
+        }
         ticket_snapshot = {
             "ticket_id": tk.ticket_id,
             "order_id": tk.order_id,
             "ticket_type": tk.ticket_type,
             "status": tk.status,
+            "status_cn": status_cn_map.get(tk.status, tk.status),
             "amount_usd": tk.amount_usd,
+            "amount_cny": tk.amount_usd,
             "requires_hitl": tk.requires_hitl,
             "reason": tk.reason,
             "resolution_note": tk.resolution_note,
             "created_at": tk.created_at.strftime("%Y-%m-%d %H:%M"),
         }
+
+        # Proactive Customer Notification: push live approval/rejection update + ticket_card directly into customer's chat thread!
+        related_log = (
+            db.query(ConversationLog)
+            .filter(~ConversationLog.session_id.like("eval-%"))
+            .filter(~ConversationLog.session_id.like("test-%"))
+            .filter(
+                (ConversationLog.cards_json.contains(tk.order_id))
+                | (ConversationLog.cards_json.contains(tk.ticket_id))
+                | (ConversationLog.user_message.contains(tk.order_id))
+            )
+            .order_by(ConversationLog.id.desc())
+            .first()
+        )
+        if related_log:
+            if tk.status == "APPROVED":
+                push_text = f"【工单进度主动通知】您好！您订单 {tk.order_id} 的申请（工单 {tk.ticket_id}）已由运营主管**批准通过**。\n处理意见：{tk.resolution_note}"
+            elif tk.status == "REJECTED":
+                push_text = f"【工单进度主动通知】您好！您订单 {tk.order_id} 的申请（工单 {tk.ticket_id}）经运营主管核实**暂未通过（已驳回）**。\n驳回原因：{tk.resolution_note}\n如有疑问可随时回复或点击上方「转人工客服」与主管直接沟通～"
+            else:
+                push_text = f"【工单进度主动通知】您好！您的售后工单 {tk.ticket_id}（订单 {tk.order_id}）已处理完毕。\n处理结论：{tk.resolution_note}"
+            db.add(
+                ConversationLog(
+                    session_id=related_log.session_id,
+                    customer_name=related_log.customer_name,
+                    user_message="[系统主动推送工单审批结果]",
+                    assistant_reply=push_text,
+                    model_used="人工客服坐席",
+                    skill_used="ticket_decision_push",
+                    sentiment_label="审批通知",
+                    rag_confidence=1.0,
+                    latency_ms=0,
+                    cost_cny=0.0,
+                    check_steps_json=json.dumps([f"审批结果（{ticket_snapshot['status_cn']}）已主动推送至客户会话"], ensure_ascii=False),
+                    tool_calls_json="[]",
+                    cards_json=json.dumps([{"type": "ticket_card", "data": ticket_snapshot}], ensure_ascii=False),
+                )
+            )
 
     # Sync decision & supervisor opinion back to Feishu Bitable in-place (async so UI responds fast)
     import threading
