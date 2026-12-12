@@ -592,8 +592,13 @@ def run_agent_turn(
                 refund_confirm_data = {"already_refunded": True, "order": order_data}
             elif active_refund_tk:
                 check_steps.append(f"该订单已有进行中的退款工单（{active_refund_tk['ticket_id']}），已防止重复建单")
-                ui_cards.append({"type": "ticket_card", "data": active_refund_tk})
-                ticket_data = active_refund_tk
+                ticket_data = {
+                    **active_refund_tk,
+                    "order_id": order_data["order_id"],
+                    "requires_hitl": active_refund_tk.get("status") == "PENDING_APPROVAL",
+                }
+                if not ticket_data["requires_hitl"]:
+                    ui_cards.append({"type": "ticket_card", "data": ticket_data})
             elif not explicit_order_in_query or len(user_query.strip()) <= 18:
                 # Conversational "我要退款" -> show interactive confirmation card instead of silently creating a ticket!
                 status = str(order_data.get("status") or "PROCESSING")
@@ -976,7 +981,7 @@ def _synthesize_grounded_reply(
         parts.append("\n".join(lines))
 
     if ticket_data:
-        if ticket_data["requires_hitl"]:
+        if ticket_data.get("requires_hitl"):
             parts.append(
                 f"我已为您提交优先处理单（编号 `{ticket_data['ticket_id']}`）转交店长快速确认，确认后我们会第一时间为您办妥。"
             )
