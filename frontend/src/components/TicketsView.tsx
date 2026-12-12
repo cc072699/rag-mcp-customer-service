@@ -35,6 +35,12 @@ export function TicketsView({ refreshSignal }: Props) {
   const [botPanelOpen, setBotPanelOpen] = useState(false)
   const [webhookInput, setWebhookInput] = useState('')
   const [savingWebhook, setSavingWebhook] = useState(false)
+  const [decisionModal, setDecisionModal] = useState<{
+    ticket: TicketItem
+    decision: 'approve' | 'reject' | 'resolve'
+  } | null>(null)
+  const [decisionNote, setDecisionNote] = useState('')
+  const [submittingDecision, setSubmittingDecision] = useState(false)
 
   const handleSaveWebhook = async (sendTest: boolean) => {
     setSavingWebhook(true)
@@ -82,10 +88,29 @@ export function TicketsView({ refreshSignal }: Props) {
     setTimeout(() => setToast(null), 3200)
   }
 
-  const handleDecision = async (id: string, decision: 'approve' | 'reject' | 'resolve') => {
-    await api.decideTicket(id, decision)
-    notify(`工单 ${id} 状态已更新并同步至订单库`)
-    load()
+  const openDecisionModal = (ticket: TicketItem, decision: 'approve' | 'reject' | 'resolve') => {
+    setDecisionModal({ ticket, decision })
+    if (decision === 'reject') {
+      setDecisionNote('设备已出库在途无法拦截，请拒收或签收后原样寄回验机再办理退款')
+    } else if (decision === 'approve') {
+      setDecisionNote('主管已核实订单与设备状态无误，同意退租并执行原路退款')
+    } else {
+      setDecisionNote('人工客服已跟进处理完毕')
+    }
+  }
+
+  const submitDecisionModal = async () => {
+    if (!decisionModal || submittingDecision) return
+    setSubmittingDecision(true)
+    try {
+      await api.decideTicket(decisionModal.ticket.ticket_id, decisionModal.decision, decisionNote.trim())
+      notify(`工单 ${decisionModal.ticket.ticket_id} 已处理并实时同步至订单库与飞书多维表格`)
+      setDecisionModal(null)
+      setDecisionNote('')
+      load()
+    } finally {
+      setSubmittingDecision(false)
+    }
   }
 
   const handleReflow = async (tk: TicketItem) => {
@@ -298,13 +323,13 @@ export function TicketsView({ refreshSignal }: Props) {
                         {tk.status === 'PENDING_APPROVAL' && (
                           <>
                             <button
-                              onClick={() => handleDecision(tk.ticket_id, 'approve')}
+                              onClick={() => openDecisionModal(tk, 'approve')}
                               className="text-[#165dff] hover:underline"
                             >
                               同意
                             </button>
                             <button
-                              onClick={() => handleDecision(tk.ticket_id, 'reject')}
+                              onClick={() => openDecisionModal(tk, 'reject')}
                               className="text-[#f53f3f] hover:underline"
                             >
                               驳回
@@ -313,7 +338,7 @@ export function TicketsView({ refreshSignal }: Props) {
                         )}
                         {tk.status === 'OPEN' && (
                           <button
-                            onClick={() => handleDecision(tk.ticket_id, 'resolve')}
+                            onClick={() => openDecisionModal(tk, 'resolve')}
                             className="text-[#165dff] hover:underline"
                           >
                             标记完成
@@ -345,6 +370,79 @@ export function TicketsView({ refreshSignal }: Props) {
           </table>
         </div>
       </div>
+
+      {/* Approval / Rejection Opinion Modal */}
+      {decisionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#e5e6eb] bg-white p-5 shadow-xl">
+            <div className="text-[15px] font-semibold text-[#1d2129]">
+              {decisionModal.decision === 'reject'
+                ? '驳回工单申请 · 填写驳回意见'
+                : decisionModal.decision === 'approve'
+                  ? '同意工单申请 · 填写审批意见'
+                  : '标记工单完成 · 填写处理结论'}
+            </div>
+            <div className="mt-1 font-mono text-[12px] text-[#86909c]">
+              {decisionModal.ticket.ticket_id} · 订单 {decisionModal.ticket.order_id} · ¥{decisionModal.ticket.amount_usd.toFixed(0)}
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {(decisionModal.decision === 'reject'
+                ? [
+                    '设备已出库在途无法拦截，请拒收或签收后原样寄回验机再办理退款',
+                    '设备已签收启用，暂不支持全额退款，可按实际天数折算提前退租',
+                    '需补充设备完好凭证照片后重新提交审核',
+                  ]
+                : [
+                    '主管已核实订单与设备状态无误，同意退租并执行原路退款',
+                    '已协调顺丰拦截成功，同意全额退款',
+                    '已为客户补发配件并同步物流单号',
+                  ]
+              ).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setDecisionNote(preset)}
+                  className="rounded-md border border-[#e5e6eb] bg-[#f7f8fa] px-2.5 py-1 text-left text-[11px] text-[#4e5969] hover:border-[#165dff] hover:text-[#165dff]"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              rows={3}
+              value={decisionNote}
+              onChange={(e) => setDecisionNote(e.target.value)}
+              placeholder="请输入审批/驳回意见（将同步回写飞书多维表格，并在客户查询工单时展示）"
+              className="mt-3 w-full rounded-lg border border-[#e5e6eb] bg-white p-2.5 text-[13px] text-[#1d2129] outline-none focus:border-[#165dff]"
+            />
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={submittingDecision}
+                onClick={() => setDecisionModal(null)}
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-3.5 text-[12px] text-[#4e5969] hover:bg-[#f7f8fa]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={submittingDecision || !decisionNote.trim()}
+                onClick={submitDecisionModal}
+                className={`h-8 rounded-md px-4 text-[12px] font-medium text-white disabled:opacity-50 ${
+                  decisionModal.decision === 'reject'
+                    ? 'bg-[#f53f3f] hover:bg-[#d93030]'
+                    : 'bg-[#165dff] hover:bg-[#0e42d2]'
+                }`}
+              >
+                {submittingDecision ? '同步中…' : decisionModal.decision === 'reject' ? '确认驳回并同步飞书' : '确认提交并同步飞书'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

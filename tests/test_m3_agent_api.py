@@ -18,7 +18,7 @@ def test_health_endpoint():
     assert resp.status_code == 200
     data = resp.json()
     assert data["status"] == "ok"
-    assert data["mcp_tools_count"] == 6
+    assert data["mcp_tools_count"] >= 7
     assert data["skills_count"] >= 4
     assert data["rag_chunks_indexed"] >= 8
 

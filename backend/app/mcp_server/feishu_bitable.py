@@ -203,28 +203,104 @@ def get_bitable_status() -> dict[str, Any]:
     }
 
 
-def _upsert_record(base_token: str, table_id: str, record: dict[str, Any]) -> tuple[bool, str]:
+def _find_bitable_record_id(base_token: str, table_id: str, ticket_id: str) -> str:
+    """Resolve existing Feishu Bitable record_id for a ticket_id so updates modify the row in place."""
+    if not ticket_id:
+        return ""
+    cache_key = f"bitable_rec:{ticket_id}"
+    try:
+        with get_db_session() as db:
+            row = db.get(SystemSetting, cache_key)
+            if row and row.value.strip():
+                return row.value.strip()
+    except Exception:
+        pass
+
     cli_bin = shutil.which("lark-cli")
     if not cli_bin:
-        return False, "未检测到 lark-cli"
-    payload = json.dumps(record, ensure_ascii=False)
+        return ""
     try:
         proc = subprocess.run(
             [
                 cli_bin,
                 "base",
-                "+record-upsert",
+                "+record-list",
                 "--as",
                 "user",
                 "--base-token",
                 base_token,
                 "--table-id",
                 table_id,
-                "--json",
-                payload,
                 "--format",
                 "json",
             ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        data = json.loads((proc.stdout or "").strip() or "{}")
+        records = (data.get("data") or {}).get("records") or (data.get("data") or {}).get("items") or []
+        for rec in records:
+            rid = str(rec.get("record_id") or rec.get("id") or "").strip()
+            fields = rec.get("fields") or {}
+            raw_tid = fields.get("工单号")
+            if isinstance(raw_tid, list) and raw_tid:
+                raw_tid = raw_tid[0].get("text") if isinstance(raw_tid[0], dict) else str(raw_tid[0])
+            if rid and str(raw_tid or "").strip() == ticket_id:
+                _cache_bitable_record_id(ticket_id, rid)
+                return rid
+    except Exception:
+        pass
+    return ""
+
+
+def _cache_bitable_record_id(ticket_id: str, record_id: str) -> None:
+    if not ticket_id or not record_id:
+        return
+    try:
+        with get_db_session() as db:
+            key = f"bitable_rec:{ticket_id}"
+            row = db.get(SystemSetting, key)
+            if row:
+                row.value = record_id
+                row.updated_at = utcnow()
+            else:
+                db.add(SystemSetting(key=key, value=record_id))
+    except Exception:
+        pass
+
+
+def _upsert_record(
+    base_token: str,
+    table_id: str,
+    record: dict[str, Any],
+    *,
+    ticket_id: str = "",
+) -> tuple[bool, str]:
+    cli_bin = shutil.which("lark-cli")
+    if not cli_bin:
+        return False, "未检测到 lark-cli"
+    record_id = _find_bitable_record_id(base_token, table_id, ticket_id) if ticket_id else ""
+    payload = json.dumps(record, ensure_ascii=False)
+    cmd = [
+        cli_bin,
+        "base",
+        "+record-upsert",
+        "--as",
+        "user",
+        "--base-token",
+        base_token,
+        "--table-id",
+        table_id,
+    ]
+    if record_id:
+        cmd.extend(["--record-id", record_id])
+    cmd.extend(["--json", payload, "--format", "json"])
+    try:
+        proc = subprocess.run(
+            cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -234,42 +310,55 @@ def _upsert_record(base_token: str, table_id: str, record: dict[str, Any]) -> tu
         raw = (proc.stdout or "").strip()
         data = json.loads(raw) if raw else {}
         if data.get("ok"):
-            return True, "ok"
+            new_rid = str(
+                (data.get("data") or {}).get("record_id")
+                or ((data.get("data") or {}).get("record") or {}).get("record_id")
+                or record_id
+                or ""
+            ).strip()
+            if ticket_id and new_rid:
+                _cache_bitable_record_id(ticket_id, new_rid)
+            return True, "updated" if record_id else "created"
         return False, data.get("error", {}).get("message") or proc.stderr.strip() or "写入失败"
     except Exception as exc:
         return False, str(exc)
 
 
 def sync_ticket_to_bitable(ticket: dict[str, Any], *, notify_bot: bool = True) -> dict[str, Any]:
-    """Push a single ticket/lead dict into the configured Feishu Bitable and optionally alert Feishu group bot."""
+    """Push or update a single ticket/lead dict in the configured Feishu Bitable and optionally alert Feishu bot."""
     st = get_bitable_status()
     if not st["configured"]:
         return {"ok": False, "skipped": True, "message": "未配置飞书多维表格"}
+    ticket_id = str(ticket.get("ticket_id", "")).strip()
     t_type = _TYPE_CN.get(str(ticket.get("ticket_type", "")), "客诉升级")
     t_status = _STATUS_CN.get(str(ticket.get("status", "")), "处理中")
     amount = round(float(ticket.get("amount_usd") or ticket.get("amount_cny") or 0.0), 2)
+    res_note = str(ticket.get("resolution_note") or "").strip()
+    reason_full = str(ticket.get("reason", ""))
+    if res_note and res_note not in reason_full:
+        reason_full = f"{reason_full}｜审批意见：{res_note}"
     record = {
-        "工单号": str(ticket.get("ticket_id", "")),
+        "工单号": ticket_id,
         "关联订单": str(ticket.get("order_id", "")),
         "工单类型": [t_type],
         "状态": [t_status],
         "涉及金额": amount,
         "风险等级": ["高风险(HITL)" if ticket.get("requires_hitl") else "常规"],
-        "诉求与备注": str(ticket.get("reason", ""))[:400],
+        "诉求与备注": reason_full[:400],
         "创建时间": str(ticket.get("created_at", "")),
     }
-    ok, msg = _upsert_record(st["base_token"], st["table_id"], record)
+    ok, msg = _upsert_record(st["base_token"], st["table_id"], record, ticket_id=ticket_id)
     bot_notified = False
     if ok and notify_bot and st.get("webhook_configured"):
+        action_word = "工单状态已更新" if msg == "updated" else "新工单已入表"
         alert = send_feishu_bot_alert(
-            title=f"新工单已入表 | {ticket.get('ticket_id')}（{t_type}）",
+            title=f"{action_word} | {ticket_id}（{t_status}）",
             lines=[
-                f"**关联订单**：`{ticket.get('order_id')}`",
-                f"**工单状态**：{t_status} ｜ **涉及金额**：¥{amount:.0f}",
-                f"**风险等级**：{'高风险人工审批 (HITL)' if ticket.get('requires_hitl') else '常规工单'}",
-                f"**客户诉求**：{str(ticket.get('reason', ''))[:160]}",
+                f"**关联订单**：`{ticket.get('order_id')}` ｜ **类型**：{t_type}",
+                f"**最新状态**：{t_status} ｜ **涉及金额**：¥{amount:.0f}",
+                f"**诉求与审批意见**：{reason_full[:180]}",
             ],
-            color="red" if ticket.get("requires_hitl") else "blue",
+            color="red" if ticket.get("status") == "REJECTED" else ("green" if ticket.get("status") in ("APPROVED", "RESOLVED") else "blue"),
             button_text="打开飞书多维表格查看",
             button_url=st["url"],
         )

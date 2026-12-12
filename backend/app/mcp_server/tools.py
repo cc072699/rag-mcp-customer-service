@@ -14,6 +14,15 @@ from backend.app.db.session import get_db_session
 from backend.app.mcp_server.amap_client import query_amap_delivery_and_weather
 
 
+_TICKET_STATUS_CN = {
+    "PENDING_APPROVAL": "待主管审批",
+    "OPEN": "处理中",
+    "APPROVED": "已批准执行",
+    "RESOLVED": "已完结",
+    "REJECTED": "已驳回",
+}
+
+
 def query_order_tool(order_id: str) -> dict[str, Any]:
     """查询订单详情（支持完整单号、后4位、客户姓名或手机号/后4位查询）。"""
     ensure_seeded()
@@ -69,12 +78,61 @@ def query_order_tool(order_id: str) -> dict[str, Any]:
             "existing_tickets": [
                 {
                     "ticket_id": t.ticket_id,
+                    "order_id": t.order_id,
                     "ticket_type": t.ticket_type,
                     "status": t.status,
+                    "status_cn": _TICKET_STATUS_CN.get(t.status, t.status),
+                    "requires_hitl": t.requires_hitl,
                     "amount_cny": t.amount_usd,
+                    "reason": t.reason,
+                    "resolution_note": t.resolution_note,
+                    "updated_at": t.updated_at.strftime("%Y-%m-%d %H:%M") if t.updated_at else "",
                 }
                 for t in tickets
             ],
+        }
+
+
+def query_ticket_tool(ticket_or_order_id: str) -> dict[str, Any]:
+    """查询售后/退租/团租工单的实时审批状态与主管处理意见（支持工单号 TK-... 或订单号 SY-...）。"""
+    ensure_seeded()
+    key = ticket_or_order_id.strip().upper()
+    if not key:
+        return {"found": False, "error": "请提供工单号（如 TK-...）或订单号（如 SY-...）。"}
+
+    with get_db_session() as db:
+        tk = db.get(AfterSalesTicket, key)
+        if tk is None:
+            tk = (
+                db.query(AfterSalesTicket)
+                .filter(
+                    or_(
+                        AfterSalesTicket.ticket_id.ilike(f"%{key}%"),
+                        AfterSalesTicket.order_id.ilike(f"%{key}%"),
+                    )
+                )
+                .order_by(AfterSalesTicket.updated_at.desc(), AfterSalesTicket.created_at.desc())
+                .first()
+            )
+        if tk is None:
+            return {"found": False, "query": key, "error": f"未查到与「{key}」关联的售后工单。"}
+
+        return {
+            "found": True,
+            "ticket": {
+                "ticket_id": tk.ticket_id,
+                "order_id": tk.order_id,
+                "ticket_type": tk.ticket_type,
+                "status": tk.status,
+                "status_cn": _TICKET_STATUS_CN.get(tk.status, tk.status),
+                "requires_hitl": tk.requires_hitl,
+                "amount_cny": tk.amount_usd,
+                "amount_usd": tk.amount_usd,
+                "reason": tk.reason,
+                "resolution_note": tk.resolution_note,
+                "created_at": tk.created_at.strftime("%Y-%m-%d %H:%M"),
+                "updated_at": tk.updated_at.strftime("%Y-%m-%d %H:%M") if tk.updated_at else "",
+            },
         }
 
 

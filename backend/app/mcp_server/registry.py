@@ -11,6 +11,7 @@ from backend.app.mcp_server.tools import (
     query_inventory_tool,
     query_order_tool,
     query_shipment_tool,
+    query_ticket_tool,
     search_knowledge_base_tool,
 )
 
@@ -92,6 +93,15 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "query_ticket",
+        "description": "查询售后/退租/团租工单的实时审批状态与主管驳回/批准意见（支持工单号 TK-... 或关联订单号 SY-...）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"ticket_or_order_id": {"type": "string", "description": "工单号或订单号"}},
+            "required": ["ticket_or_order_id"],
+        },
+    },
+    {
         "name": "search_knowledge_base",
         "server": "shenyu-rental",
         "description": "通过混合检索(BM25+向量+RRF)查询深域租机器材选型、租金免押、闪送验机、定损安心保与故障排查手册",
@@ -113,6 +123,7 @@ _DISPATCH = {
     "query_order": query_order_tool,
     "query_shipment": query_shipment_tool,
     "query_inventory": query_inventory_tool,
+    "query_ticket": query_ticket_tool,
     "create_aftersales_ticket": create_aftersales_ticket_tool,
     "search_knowledge_base": search_knowledge_base_tool,
 }

@@ -617,12 +617,48 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
 
   if (card.type === 'ticket_card') {
     const t = card.data
+    const st = String(t.status || '')
+    const isRejected = st === 'REJECTED'
+    const isApproved = st === 'APPROVED' || st === 'RESOLVED'
+    const isPending = st === 'PENDING_APPROVAL' || st === 'OPEN'
+    const statusLabel =
+      t.status_cn ||
+      (isRejected ? '已驳回' : isApproved ? '已批准执行' : st === 'PENDING_APPROVAL' ? '待主管审批' : '处理中')
     return (
-      <div className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 text-sm">
-        <span className="font-medium text-emerald-900">
-          已为您登记售后工单（订单 {t.order_id} · ¥{Number(t.amount_cny ?? t.amount_usd).toFixed(0)}）
-        </span>
-        <span className="font-mono text-xs text-emerald-700">{t.ticket_id}</span>
+      <div
+        className={`rounded-2xl border px-4 py-3 text-sm ${
+          isRejected
+            ? 'border-red-200 bg-red-50/60'
+            : isApproved
+              ? 'border-emerald-200 bg-emerald-50/60'
+              : 'border-amber-200 bg-amber-50/60'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-medium text-gray-900">
+            <span>售后工单（订单 {t.order_id} · ¥{Number(t.amount_cny ?? t.amount_usd ?? 0).toFixed(0)}）</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                isRejected
+                  ? 'bg-red-100 text-red-700'
+                  : isApproved
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : isPending
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-gray-100 text-gray-700'
+              }`}
+            >
+              {statusLabel}
+            </span>
+          </div>
+          <span className="font-mono text-xs text-gray-500">{t.ticket_id}</span>
+        </div>
+        {t.resolution_note && (
+          <div className="mt-1.5 text-xs leading-relaxed text-gray-700">
+            <span className="font-semibold">处理意见：</span>
+            {t.resolution_note}
+          </div>
+        )}
       </div>
     )
   }

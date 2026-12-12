@@ -23,6 +23,7 @@ from backend.app.rag.feishu_sync import send_feishu_hitl_webhook
 
 
 _ORDER_ID_RE = re.compile(r"(SY-\d{8}-[A-Z0-9]{4})", re.IGNORECASE)
+_TICKET_ID_RE = re.compile(r"(TK-\d{8}-[A-Z0-9]{3,6})", re.IGNORECASE)
 _SHORT_ORDER_RE = re.compile(r"(?:订单|单号|order)[^\d]{0,4}(\d{4})\b", re.IGNORECASE)
 _PHONE_LAST4_RE = re.compile(r"1[3-9]\d[\d\*]{4}(\d{4})|(?:尾号|后四位|后4位|手机)[^\d]{0,4}(\d{4})")
 _SKU_RE = re.compile(r"(SY-[A-Z0-9]{3,12})", re.IGNORECASE)
@@ -403,6 +404,8 @@ def run_agent_turn(
 
     # 3. Entity Extraction & MCP Tool Planning
     explicit_order_in_query = _extract_order_id(user_query)
+    tk_match = _TICKET_ID_RE.search(user_query)
+    explicit_ticket_id = tk_match.group(1).upper() if tk_match else None
     order_id = explicit_order_in_query
     if not order_id and history:
         for msg in reversed(history[-6:]):
@@ -518,6 +521,21 @@ def run_agent_turn(
                     shipment_data = ship_exec["result"]["shipment"]
                     check_steps.append(f"配送轨迹拉取完成（{shipment_data['carrier']}）")
                     ui_cards.append({"type": "shipment_card", "data": shipment_data})
+
+    # 3b-2. Direct Ticket Status MCP Lookup (supports querying by TK-... or follow-up like "现在呢 / 审批结果 / 驳回了吗")
+    queried_ticket: dict[str, Any] | None = None
+    wants_ticket_status = bool(explicit_ticket_id) or any(
+        k in q_low for k in ["工单", "审批", "审核", "驳回", "通过了吗", "结果", "进度", "现在呢", "退了吗", "退款状态"]
+    )
+    if explicit_ticket_id or (wants_ticket_status and order_id):
+        tk_q_exec = execute_mcp_tool("query_ticket", {"ticket_or_order_id": explicit_ticket_id or order_id})
+        tool_calls_log.append(tk_q_exec)
+        if tk_q_exec["ok"] and tk_q_exec["result"].get("found"):
+            queried_ticket = tk_q_exec["result"]["ticket"]
+            check_steps.append(f"售后工单实时状态核验完成（{queried_ticket['ticket_id']}：{queried_ticket['status_cn']}）")
+            ui_cards.append({"type": "ticket_card", "data": queried_ticket})
+            if not order_id and queried_ticket.get("order_id", "").startswith("SY-"):
+                order_id = queried_ticket["order_id"]
 
     # 3c. Multi-Store Inventory MCP (ONLY when a specific product/SKU or store stock is requested — never dump all 20 rows!)
     if (wants_inventory and (sku or store_filter)) or wants_group_buy or (wants_amap and sku):
@@ -817,7 +835,7 @@ def run_agent_turn(
     # Never blindly refuse greetings, follow-ups, or general shopping questions when Live LLM is active!
     from backend.app.core.config import get_settings as _gs
 
-    has_business_hit = any([order_data, shipment_data, inventory_data, amap_data, ticket_data, handoff_data, wants_location_permission])
+    has_business_hit = any([order_data, shipment_data, inventory_data, amap_data, ticket_data, queried_ticket, handoff_data, booking_guide_data, wants_location_permission])
     is_explicit_oos = any(k in q_low for k in _EXPLICIT_OOS_HINTS)
     should_refuse = (not has_business_hit) and (is_explicit_oos or (not rag_confident and not _gs().has_live_llm))
 
@@ -884,6 +902,12 @@ def run_agent_turn(
             )
     if order_data:
         context_blocks.append(f"【订单查询结果】\n{order_data}")
+    if queried_ticket or existing_order_tickets:
+        live_tks = [queried_ticket] if queried_ticket else existing_order_tickets[:3]
+        context_blocks.append(
+            "【售后工单实时最新数据库状态（最高优先级：若与前文历史对话不一致，必须完全以以下最新状态 status_cn 与主管处理意见 resolution_note 为准，如已驳回请如实告知驳回原因！）】\n"
+            + json.dumps(live_tks, ensure_ascii=False)
+        )
     if shipment_data:
         context_blocks.append(f"【配送轨迹结果】\n{shipment_data}")
     if inventory_data:

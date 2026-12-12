@@ -209,12 +209,35 @@ def decide_ticket(ticket_id: str, req: TicketDecisionRequest):
             tk.resolution_note = req.resolution_note or "人工坐席已处理闭环。"
         tk.updated_at = now
         db.flush()
-        return {
-            "ok": True,
+        ticket_snapshot = {
             "ticket_id": tk.ticket_id,
+            "order_id": tk.order_id,
+            "ticket_type": tk.ticket_type,
             "status": tk.status,
+            "amount_usd": tk.amount_usd,
+            "requires_hitl": tk.requires_hitl,
+            "reason": tk.reason,
             "resolution_note": tk.resolution_note,
+            "created_at": tk.created_at.strftime("%Y-%m-%d %H:%M"),
         }
+
+    # Sync decision & supervisor opinion back to Feishu Bitable in-place (async so UI responds fast)
+    import threading
+    from backend.app.mcp_server.feishu_bitable import sync_ticket_to_bitable
+
+    threading.Thread(
+        target=sync_ticket_to_bitable,
+        args=(ticket_snapshot,),
+        kwargs={"notify_bot": True},
+        daemon=True,
+    ).start()
+
+    return {
+        "ok": True,
+        "ticket_id": ticket_snapshot["ticket_id"],
+        "status": ticket_snapshot["status"],
+        "resolution_note": ticket_snapshot["resolution_note"],
+    }
 
 
 @router.post("/tickets/{ticket_id}/reflow")
