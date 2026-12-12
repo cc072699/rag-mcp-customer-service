@@ -233,13 +233,15 @@ class HybridRAGEngine:
     def search(self, query: str, top_k: int = 4) -> SearchResponse:
         self.ensure_initialized()
         t0 = time.perf_counter()
-        settings = get_settings()
+        from backend.app.core.policy import get_runtime_policy
+
+        threshold = float(get_runtime_policy()["rag_confidence_threshold"])
         if not self._chunks or self._bm25 is None:
             return SearchResponse(
                 query=query,
                 confident=False,
                 max_confidence=0.0,
-                threshold=settings.rag_confidence_threshold,
+                threshold=threshold,
                 embedding_provider=self._embedding_provider,
                 latency_ms=0,
                 hits=[],
@@ -310,9 +312,9 @@ class HybridRAGEngine:
 
         return SearchResponse(
             query=query,
-            confident=max_conf >= settings.rag_confidence_threshold,
+            confident=max_conf >= threshold,
             max_confidence=max_conf,
-            threshold=settings.rag_confidence_threshold,
+            threshold=threshold,
             embedding_provider=provider,
             latency_ms=latency_ms,
             hits=top_hits,

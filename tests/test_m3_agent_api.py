@@ -93,3 +93,32 @@ def test_admin_ecommerce_crud_endpoints():
     assert ords.status_code == 200 and len(ords.json()["orders"]) >= 7
     prods = client.get("/api/admin/products")
     assert prods.status_code == 200 and len(prods.json()["products"]) >= 6
+
+
+def test_cs_admin_dashboard_takeover_gaps_and_policy():
+    sid = "demo-cs-ops-verify"
+    c = client.post("/api/chat", json={"message": "双面羊绒大衣怎么干洗？", "session_id": sid, "customer_name": "运营验收顾客"})
+    assert c.status_code == 200
+
+    dash = client.get("/api/admin/dashboard")
+    assert dash.status_code == 200
+    assert "kpis" in dash.json() and dash.json()["kpis"]["total_turns"] >= 1
+
+    sess = client.get("/api/admin/sessions")
+    assert sess.status_code == 200
+    assert any(s["session_id"] == sid for s in sess.json()["sessions"])
+
+    takeover = client.post(f"/api/admin/sessions/{sid}/reply", json={"reply": "您好，人工客服已为您核实干洗券。", "operator_name": "客服主管"})
+    assert takeover.status_code == 200 and takeover.json()["ok"] is True
+
+    hist = client.get(f"/api/chat/history/{sid}")
+    assert any(m.get("is_human") is True for m in hist.json()["messages"])
+
+    gaps = client.get("/api/admin/knowledge-gaps")
+    assert gaps.status_code == 200 and "gaps" in gaps.json()
+
+    pol = client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 500})
+    assert pol.status_code == 200 and pol.json()["policy"]["hitl_refund_threshold_cny"] == 500.0
+    # Reset back to default 300 and clean up test session
+    client.put("/api/admin/policy", json={"hitl_refund_threshold_cny": 300})
+    client.delete(f"/api/chat/history/{sid}")

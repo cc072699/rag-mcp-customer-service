@@ -448,21 +448,31 @@ def get_chat_history(session_id: str):
         )
         messages: list[dict[str, Any]] = []
         for r in rows:
-            messages.append(
-                {
-                    "id": f"u-{r.id}",
-                    "role": "user",
-                    "content": r.user_message,
-                }
-            )
+            is_human = r.model_used == "人工客服坐席"
+            if not is_human:
+                messages.append(
+                    {
+                        "id": f"u-{r.id}",
+                        "role": "user",
+                        "content": r.user_message,
+                        "created_at": r.created_at.strftime("%H:%M:%S"),
+                    }
+                )
             messages.append(
                 {
                     "id": f"a-{r.id}",
+                    "log_id": r.id,
                     "role": "assistant",
                     "content": r.assistant_reply,
+                    "is_human": is_human,
+                    "created_at": r.created_at.strftime("%H:%M:%S"),
                     "ui_cards": json.loads(r.cards_json or "[]"),
                     "trace": {
                         "model_used": r.model_used,
+                        "skill_used": r.skill_used,
+                        "sentiment_label": r.sentiment_label,
+                        "blocked_injection": r.blocked_injection,
+                        "refused_low_confidence": r.refused_low_confidence,
                         "latency_ms": r.latency_ms,
                         "cost_cny": r.cost_cny,
                         "rag_max_confidence": r.rag_confidence,
@@ -690,3 +700,340 @@ def update_admin_inventory(inv_id: int, req: InventoryUpdateRequest):
             row.restock_eta = req.restock_eta
         db.flush()
         return {"ok": True, "id": row.id, "available_qty": row.available_qty}
+
+
+# ---------- AI Customer Service Operations Console APIs ----------
+class HumanReplyRequest(BaseModel):
+    reply: str = Field(..., min_length=1, max_length=2000)
+    operator_name: str = "人工客服坐席"
+
+
+class KnowledgeGapResolveRequest(BaseModel):
+    source_type: str = Field(..., pattern="^(log|feedback)$")
+    source_id: int
+    question: str = Field(..., min_length=2)
+    answer: str = Field(..., min_length=2)
+
+
+class PolicyUpdateRequest(BaseModel):
+    hitl_refund_threshold_cny: float | None = Field(default=None, ge=0, le=100000)
+    rag_confidence_threshold: float | None = Field(default=None, ge=0.05, le=0.95)
+    daily_token_budget: int | None = Field(default=None, ge=10000, le=10000000)
+    auto_escalate_negative: bool | None = None
+
+
+@router.get("/admin/dashboard")
+def get_admin_dashboard():
+    """真实聚合 SQLite 对话日志、工单、知识库与反馈，驱动客服运营驾驶舱。"""
+    ensure_seeded()
+    from backend.app.core.policy import get_runtime_policy
+
+    policy = get_runtime_policy()
+    rag = get_rag_engine()
+    rag.ensure_initialized()
+
+    with get_db_session() as db:
+        logs = (
+            db.query(ConversationLog)
+            .filter(~ConversationLog.session_id.like("eval-%"))
+            .filter(~ConversationLog.session_id.like("test-%"))
+            .order_by(ConversationLog.created_at.desc())
+            .all()
+        )
+        tickets = db.query(AfterSalesTicket).order_by(AfterSalesTicket.created_at.desc()).all()
+        feedbacks = db.query(ChatFeedback).all()
+        docs_count = db.query(KnowledgeDoc).count()
+        chunks_count = db.query(KnowledgeChunk).count()
+
+        total_turns = len(logs)
+        ai_turns = [r for r in logs if r.model_used != "人工客服坐席"]
+        human_takeover_turns = total_turns - len(ai_turns)
+        unique_sessions = len({r.session_id for r in logs})
+
+        tool_turns = 0
+        low_conf_turns = 0
+        blocked_turns = 0
+        skill_counts: dict[str, int] = {}
+        sentiment_counts: dict[str, int] = {}
+        recent_alerts: list[dict[str, Any]] = []
+
+        for r in ai_turns:
+            tcs = json.loads(r.tool_calls_json or "[]")
+            if tcs:
+                tool_turns += 1
+            if r.blocked_injection:
+                blocked_turns += 1
+            is_low_conf = bool(r.refused_low_confidence) or (
+                not tcs and float(r.rag_confidence or 0.0) < float(policy["rag_confidence_threshold"])
+            )
+            if is_low_conf and not r.blocked_injection:
+                low_conf_turns += 1
+
+            sk = r.skill_used or "general-qa"
+            skill_counts[sk] = skill_counts.get(sk, 0) + 1
+            sent = r.sentiment_label or "常规咨询"
+            sentiment_counts[sent] = sentiment_counts.get(sent, 0) + 1
+
+            if (r.blocked_injection or is_low_conf or "不满" in sent or "愤怒" in sent) and len(recent_alerts) < 8:
+                alert_type = (
+                    "injection"
+                    if r.blocked_injection
+                    else ("sentiment" if ("不满" in sent or "愤怒" in sent) else "knowledge_gap")
+                )
+                recent_alerts.append(
+                    {
+                        "id": r.id,
+                        "session_id": r.session_id,
+                        "customer_name": r.customer_name,
+                        "user_message": r.user_message,
+                        "alert_type": alert_type,
+                        "rag_confidence": round(float(r.rag_confidence or 0.0) * 100, 1),
+                        "created_at": r.created_at.strftime("%m-%d %H:%M"),
+                    }
+                )
+
+        avg_latency_ms = (
+            int(sum(r.latency_ms for r in ai_turns) / len(ai_turns)) if ai_turns else 0
+        )
+        avg_cost_cny = (
+            round(sum(r.cost_cny for r in ai_turns) / len(ai_turns), 4) if ai_turns else 0.0
+        )
+        pending_hitl = sum(1 for t in tickets if t.status == "PENDING_APPROVAL")
+        auto_resolved = max(0, len(ai_turns) - low_conf_turns - blocked_turns)
+        auto_resolve_rate = round((auto_resolved / len(ai_turns)) * 100, 1) if ai_turns else 100.0
+        tool_rate = round((tool_turns / len(ai_turns)) * 100, 1) if ai_turns else 0.0
+        unhelpful_open = sum(1 for f in feedbacks if f.rating == "unhelpful" and not f.reflowed_to_kb)
+        helpful_cnt = sum(1 for f in feedbacks if f.rating == "helpful")
+        csat_rate = (
+            round((helpful_cnt / len(feedbacks)) * 100, 1) if feedbacks else None
+        )
+
+        return {
+            "kpis": {
+                "total_sessions": unique_sessions,
+                "total_turns": total_turns,
+                "ai_turns": len(ai_turns),
+                "human_takeover_turns": human_takeover_turns,
+                "auto_resolve_rate": auto_resolve_rate,
+                "tool_closure_rate": tool_rate,
+                "avg_latency_ms": avg_latency_ms,
+                "avg_cost_cny": avg_cost_cny,
+                "human_cost_benchmark_cny": 8.5,
+                "pending_hitl": pending_hitl,
+                "knowledge_gaps_count": low_conf_turns + unhelpful_open,
+                "blocked_injections": blocked_turns,
+                "docs_count": docs_count,
+                "chunks_count": chunks_count,
+                "csat_rate": csat_rate,
+                "feedback_total": len(feedbacks),
+            },
+            "skill_distribution": [
+                {"skill": k, "count": v}
+                for k, v in sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)
+            ],
+            "sentiment_distribution": [
+                {"label": k, "count": v}
+                for k, v in sorted(sentiment_counts.items(), key=lambda x: x[1], reverse=True)
+            ],
+            "recent_alerts": recent_alerts,
+            "policy": policy,
+        }
+
+
+@router.get("/admin/sessions")
+def list_admin_sessions(limit: int = 40):
+    """按 session_id 聚合真实多轮会话列表，用于会话质检与人工接管。"""
+    ensure_seeded()
+    with get_db_session() as db:
+        rows = (
+            db.query(ConversationLog)
+            .filter(~ConversationLog.session_id.like("eval-%"))
+            .filter(~ConversationLog.session_id.like("test-%"))
+            .order_by(ConversationLog.created_at.desc())
+            .limit(400)
+            .all()
+        )
+        grouped: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            tcs = json.loads(r.tool_calls_json or "[]")
+            is_human = r.model_used == "人工客服坐席"
+            if r.session_id not in grouped:
+                grouped[r.session_id] = {
+                    "session_id": r.session_id,
+                    "customer_name": r.customer_name,
+                    "last_message": r.user_message if not is_human else f"[人工回复] {r.assistant_reply}",
+                    "last_time": r.created_at.strftime("%m-%d %H:%M"),
+                    "turns": 0,
+                    "tool_calls_count": 0,
+                    "has_human_reply": False,
+                    "has_alert": False,
+                    "sentiment_label": r.sentiment_label,
+                    "avg_latency_ms": 0,
+                    "_latency_sum": 0,
+                    "_ai_count": 0,
+                }
+            g = grouped[r.session_id]
+            g["turns"] += 1
+            g["tool_calls_count"] += len(tcs)
+            if is_human:
+                g["has_human_reply"] = True
+            else:
+                g["_latency_sum"] += int(r.latency_ms or 0)
+                g["_ai_count"] += 1
+            if r.blocked_injection or r.refused_low_confidence or "不满" in (r.sentiment_label or ""):
+                g["has_alert"] = True
+
+        sessions = []
+        for g in list(grouped.values())[:limit]:
+            g["avg_latency_ms"] = int(g["_latency_sum"] / g["_ai_count"]) if g["_ai_count"] else 0
+            g.pop("_latency_sum", None)
+            g.pop("_ai_count", None)
+            sessions.append(g)
+        return {"sessions": sessions}
+
+
+@router.post("/admin/sessions/{session_id}/reply")
+def admin_human_takeover_reply(session_id: str, req: HumanReplyRequest):
+    """人工客服坐席介入会话并直接回复客户，真实写入 conversation_logs，客户前台立即可见。"""
+    ensure_seeded()
+    with get_db_session() as db:
+        last = (
+            db.query(ConversationLog)
+            .filter(ConversationLog.session_id == session_id)
+            .order_by(ConversationLog.created_at.desc())
+            .first()
+        )
+        cust_name = last.customer_name if last else "在线访客"
+        log = ConversationLog(
+            session_id=session_id,
+            customer_name=cust_name,
+            user_message="[人工坐席主动跟进]",
+            assistant_reply=req.reply.strip(),
+            model_used="人工客服坐席",
+            skill_used="human_takeover",
+            sentiment_label="人工接管",
+            rag_confidence=1.0,
+            latency_ms=0,
+            cost_cny=0.0,
+            check_steps_json=json.dumps([f"{req.operator_name} 已接管会话并发送人工回复"], ensure_ascii=False),
+            tool_calls_json="[]",
+            cards_json="[]",
+        )
+        db.add(log)
+        db.flush()
+        return {"ok": True, "id": log.id, "session_id": session_id}
+
+
+@router.get("/admin/knowledge-gaps")
+def list_knowledge_gaps():
+    """自动汇总客户点踩回复与低置信度未命中提问，支持一键补录 FAQ 形成知识自学习闭环。"""
+    ensure_seeded()
+    from backend.app.core.policy import get_runtime_policy
+
+    threshold = float(get_runtime_policy()["rag_confidence_threshold"])
+    gaps: list[dict[str, Any]] = []
+    seen_queries: set[str] = set()
+
+    with get_db_session() as db:
+        # 1. Unhelpful feedback first
+        fbs = (
+            db.query(ChatFeedback)
+            .filter(ChatFeedback.rating == "unhelpful", ChatFeedback.reflowed_to_kb == False)  # noqa: E712
+            .order_by(ChatFeedback.created_at.desc())
+            .limit(30)
+            .all()
+        )
+        for f in fbs:
+            q_key = f.user_query.strip()
+            seen_queries.add(q_key)
+            gaps.append(
+                {
+                    "source_type": "feedback",
+                    "source_id": f.id,
+                    "session_id": f.session_id,
+                    "customer_name": "客户点踩反馈",
+                    "question": q_key,
+                    "current_reply": f.assistant_reply,
+                    "reason": f.comment or "客户对自动回复点踩（不满意）",
+                    "rag_confidence": 0.0,
+                    "created_at": f.created_at.strftime("%m-%d %H:%M"),
+                }
+            )
+
+        # 2. Low-confidence or refused turns without MCP tool closure
+        logs = (
+            db.query(ConversationLog)
+            .filter(~ConversationLog.session_id.like("eval-%"))
+            .filter(~ConversationLog.session_id.like("test-%"))
+            .filter(ConversationLog.blocked_injection == False)  # noqa: E712
+            .filter(ConversationLog.model_used != "人工客服坐席")
+            .order_by(ConversationLog.created_at.desc())
+            .limit(120)
+            .all()
+        )
+        for r in logs:
+            q_key = r.user_message.strip()
+            if not q_key or q_key in seen_queries or q_key.startswith("[人工"):
+                continue
+            tcs = json.loads(r.tool_calls_json or "[]")
+            is_gap = bool(r.refused_low_confidence) or (not tcs and float(r.rag_confidence or 0.0) < threshold)
+            if not is_gap:
+                continue
+            seen_queries.add(q_key)
+            gaps.append(
+                {
+                    "source_type": "log",
+                    "source_id": r.id,
+                    "session_id": r.session_id,
+                    "customer_name": r.customer_name,
+                    "question": q_key,
+                    "current_reply": r.assistant_reply,
+                    "reason": "触发知识库低置信度拒答" if r.refused_low_confidence else f"知识召回置信度偏低（{round(float(r.rag_confidence or 0)*100, 1)}%）",
+                    "rag_confidence": round(float(r.rag_confidence or 0.0) * 100, 1),
+                    "created_at": r.created_at.strftime("%m-%d %H:%M"),
+                }
+            )
+            if len(gaps) >= 30:
+                break
+
+    return {"gaps": gaps, "threshold_pct": round(threshold * 100, 1)}
+
+
+@router.post("/admin/knowledge-gaps/resolve")
+def resolve_knowledge_gap(req: KnowledgeGapResolveRequest):
+    """将未知问题或点踩问题补录为标准 FAQ，即时写入知识库并标记已闭环。"""
+    ensure_seeded()
+    rag = get_rag_engine()
+    ingested = rag.reflow_faq_entry(
+        question=req.question.strip(),
+        answer=req.answer.strip(),
+        source_ref=f"gap:{req.source_type}:{req.source_id}",
+    )
+    with get_db_session() as db:
+        if req.source_type == "feedback":
+            fb = db.get(ChatFeedback, req.source_id)
+            if fb:
+                fb.reflowed_to_kb = True
+        else:
+            log = db.get(ConversationLog, req.source_id)
+            if log:
+                log.refused_low_confidence = False
+                log.rag_confidence = 1.0
+    return {"ok": True, "ingested": ingested}
+
+
+@router.get("/admin/policy")
+def get_admin_policy():
+    from backend.app.core.policy import get_runtime_policy
+
+    ensure_seeded()
+    return {"policy": get_runtime_policy()}
+
+
+@router.put("/admin/policy")
+def put_admin_policy(req: PolicyUpdateRequest):
+    from backend.app.core.policy import update_runtime_policy
+
+    ensure_seeded()
+    updated = update_runtime_policy(req.model_dump(exclude_none=True))
+    return {"ok": True, "policy": updated}

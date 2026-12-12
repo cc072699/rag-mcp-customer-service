@@ -183,7 +183,10 @@ def create_aftersales_ticket_tool(
 ) -> dict[str, Any]:
     """创建售后/团购工单；超 ¥300 退款、改址、客诉升级或企业团购大单自动标记为 PENDING_APPROVAL（店长/主管人工确认）。"""
     ensure_seeded()
-    settings = get_settings()
+    from backend.app.core.policy import get_runtime_policy
+
+    policy = get_runtime_policy()
+    refund_threshold = float(policy["hitl_refund_threshold_cny"])
     clean_order_id = order_id.strip().upper()
     valid_types = {"refund", "replacement", "logistics_exception", "address_change", "escalation", "sales_lead"}
     ttype = ticket_type.strip().lower()
@@ -210,9 +213,9 @@ def create_aftersales_ticket_tool(
         if ttype == "sales_lead":
             requires_hitl = True
             hitl_reason = f"高意向企业团购大单（预估 ¥{effective_amount:,.0f}），自动转交大客户经理发送正式报价与样衣"
-        elif ttype == "refund" and effective_amount > settings.hitl_refund_threshold_cny:
+        elif ttype == "refund" and effective_amount > refund_threshold:
             requires_hitl = True
-            hitl_reason = f"退款金额 ¥{effective_amount:.0f} 超过自动审批红线（¥{settings.hitl_refund_threshold_cny:.0f}），需店长人工确认"
+            hitl_reason = f"退款金额 ¥{effective_amount:.0f} 超过自动审批红线（¥{refund_threshold:.0f}），需店长人工确认"
         elif ttype == "address_change":
             requires_hitl = True
             hitl_reason = "快递/骑手已揽收发货后修改收货地址，需主管人工确认拦截"
