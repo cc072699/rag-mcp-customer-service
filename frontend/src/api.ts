@@ -151,6 +151,20 @@ export const api = {
     }),
   listAdminCustomers: () => req<{ customers: any[] }>('/api/admin/customers'),
   listAdminOrders: () => req<{ orders: any[] }>('/api/admin/orders'),
+  createAdminOrder: (payload: {
+    customer_name: string
+    customer_phone: string
+    sku: string
+    days: number
+    warehouse: string
+    shipping_address: string
+    include_insurance: boolean
+  }) =>
+    req<any>('/api/admin/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   updateAdminOrderStatus: (orderId: string, status: string) =>
     req<any>(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
       method: 'PATCH',

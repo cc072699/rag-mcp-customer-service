@@ -20,6 +20,7 @@ _SHORT_ORDER_RE = re.compile(r"(?:订单|单号|order)[^\d]{0,4}(\d{4})\b", re.I
 _PHONE_LAST4_RE = re.compile(r"1[3-9]\d[\d\*]{4}(\d{4})|(?:尾号|后四位|后4位|手机)[^\d]{0,4}(\d{4})")
 _SKU_RE = re.compile(r"(SY-[A-Z0-9]{3,12})", re.IGNORECASE)
 _BULK_QTY_RE = re.compile(r"(\d{1,4})\s*(?:台|套|部|个)", re.IGNORECASE)
+_RENT_DAYS_RE = re.compile(r"(\d{1,2})\s*天")
 _GPS_RE = re.compile(r"\[GPS:(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\]", re.IGNORECASE)
 
 _KNOWN_CUSTOMER_NAMES = [
@@ -613,6 +614,18 @@ def run_agent_turn(
         context_blocks.append(f"【售后/团购工单结果】\n{ticket_data}")
     if handoff_data:
         context_blocks.append(f"【团购交付方案】\n{handoff_data}")
+    days_m = _RENT_DAYS_RE.search(user_query)
+    if sku and days_m and any(k in q_low for k in ["多少钱", "租金", "价格", "算一下", "费用", "报价", "安心保"]):
+        days_n = max(1, min(60, int(days_m.group(1))))
+        p_name, daily_p = _SKU_UNIT_PRICE.get(sku, (sku, 69.0))
+        disc = 0.55 if days_n >= 15 else (0.72 if days_n >= 7 else (0.85 if days_n >= 3 else 1.0))
+        disc_txt = "55折（月租档，免费送安心保+双程包邮）" if days_n >= 15 else ("72折（周租档，双程包邮）" if days_n >= 7 else ("85折（旅拍档，寄出包邮）" if days_n >= 3 else "标准日租价"))
+        rent_total = round(daily_p * days_n * disc, 1)
+        ins_fee = 0.0 if days_n >= 15 else min(199.0, max(19.0, round(rent_total * 0.15, 1)))
+        context_blocks.append(
+            f"【系统精确租金核算】机型：{p_name}（标准日租 ¥{daily_p:.0f}/天），租期 {days_n} 天，适用 {disc_txt}："
+            f"纯租金 = ¥{rent_total:.0f}；若加购安心保(15%) = ¥{ins_fee:.0f}，合计 ¥{rent_total + ins_fee:.0f}（芝麻≥650全额免押，快递在途不计费）。"
+        )
     if rag_confident and rag_hits:
         kb_text = "\n\n".join(f"{h['citation']}\n{h['parent_content'][:600]}" for h in rag_hits[:2])
         context_blocks.append(f"【深域租机知识库依据】\n{kb_text}")

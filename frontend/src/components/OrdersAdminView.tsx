@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Search } from 'lucide-react'
+import { Plus, RefreshCw, Search, X } from 'lucide-react'
 import { api } from '../api'
 
 const ORDER_STATUS_META: Record<string, { label: string; dot: string; text: string }> = {
@@ -11,18 +11,45 @@ const ORDER_STATUS_META: Record<string, { label: string; dot: string; text: stri
 
 export function OrdersAdminView() {
   const [orders, setOrders] = useState<any[]>([])
+  const [products, setProducts] = useState<any[]>([])
   const [filter, setFilter] = useState<string>('ALL')
   const [kw, setKw] = useState('')
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
+  const [showCreate, setShowCreate] = useState(false)
+  const [form, setForm] = useState({
+    customer_name: '测试租客',
+    customer_phone: '138****8899',
+    sku: 'SY-POCKET3',
+    days: 3,
+    warehouse: '深圳海岸城体验店',
+    shipping_address: '深圳市南山区科技园科苑路15号',
+    include_insurance: true,
+  })
+  const [creating, setCreating] = useState(false)
 
   const load = async () => {
     setLoading(true)
     try {
-      const res = await api.listAdminOrders()
+      const [res, pres] = await Promise.all([api.listAdminOrders(), api.listAdminProducts()])
       setOrders(res.orders || [])
+      setProducts(pres.products || [])
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleCreateOrder = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setCreating(true)
+    try {
+      const res = await api.createAdminOrder(form)
+      setShowCreate(false)
+      setToast(`已新建真实租赁订单 ${res.order_id}（实付 ¥${res.amount_cny}），现在可在前台客服直接报此单号查询！`)
+      setTimeout(() => setToast(null), 5000)
+      load()
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -133,8 +160,80 @@ export function OrdersAdminView() {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> 刷新
             </button>
+            <button
+              onClick={() => setShowCreate(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-md bg-[#3370FF] px-3 text-[12px] font-medium text-white hover:bg-[#245BDB]"
+            >
+              <Plus className="h-3.5 w-3.5" /> 新建租机单
+            </button>
           </div>
         </div>
+
+        {showCreate && (
+          <form onSubmit={handleCreateOrder} className="border-b border-[#e5e6eb] bg-[#f9fafb] p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[13px] font-semibold text-[#1d2129]">新建真实租赁订单（建单后前台智能客服立即可查）</span>
+              <button type="button" onClick={() => setShowCreate(false)} className="text-[#86909c] hover:text-[#1d2129]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <input
+                value={form.customer_name}
+                onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
+                placeholder="租客姓名"
+                required
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-2.5 text-[12px] outline-none focus:border-[#3370FF]"
+              />
+              <select
+                value={form.sku}
+                onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-2 text-[12px] outline-none focus:border-[#3370FF]"
+              >
+                {products.map((p) => (
+                  <option key={p.sku} value={p.sku}>
+                    {p.name} (¥{p.tag_price_cny}/天)
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={form.days}
+                onChange={(e) => setForm({ ...form, days: Number(e.target.value) })}
+                placeholder="租期天数"
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-2.5 text-[12px] outline-none focus:border-[#3370FF]"
+              />
+              <select
+                value={form.warehouse}
+                onChange={(e) => setForm({ ...form, warehouse: e.target.value })}
+                className="h-8 rounded-md border border-[#e5e6eb] bg-white px-2 text-[12px] outline-none focus:border-[#3370FF]"
+              >
+                <option value="深圳海岸城体验店">深圳海岸城体验店</option>
+                <option value="深圳万象天地取还点">深圳万象天地取还点</option>
+                <option value="广州天环广场店">广州天环广场店</option>
+                <option value="杭州湖滨银泰店">杭州湖滨银泰店</option>
+              </select>
+              <label className="flex items-center gap-1.5 text-[12px] text-[#4e5969]">
+                <input
+                  type="checkbox"
+                  checked={form.include_insurance}
+                  onChange={(e) => setForm({ ...form, include_insurance: e.target.checked })}
+                  className="accent-[#3370FF]"
+                />
+                加购安心保(15%)
+              </label>
+              <button
+                type="submit"
+                disabled={creating}
+                className="h-8 rounded-md bg-[#1d2129] px-3 text-[12px] font-medium text-white hover:bg-[#344054] disabled:opacity-50"
+              >
+                {creating ? '提交中…' : '确认建单'}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Table */}
         <div className="flex-1 overflow-x-auto">

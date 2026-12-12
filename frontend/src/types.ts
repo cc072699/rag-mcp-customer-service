@@ -56,6 +56,7 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  is_human?: boolean
   sentiment?: string
   sentiment_label?: string
   citations?: CitationItem[]

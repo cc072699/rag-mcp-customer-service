@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
+import { Camera, ExternalLink, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
 import { api } from '../api'
 import type { ChatMessage } from '../types'
 import { GenUICard } from './GenUICard'
@@ -46,6 +46,8 @@ export function ChatWorkbench() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalogItems, setCatalogItems] = useState<any[]>([])
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const refreshSessions = async () => {
@@ -85,6 +87,35 @@ export function ChatWorkbench() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length])
+
+  // Real-time sync for Human Agent Takeover messages sent from /admin
+  useEffect(() => {
+    if (!activeId || loading || historyLoading) return
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.getChatHistory(activeId)
+        const remote = res.messages || []
+        if (remote.length > messages.length) {
+          setMessages(remote)
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [activeId, loading, historyLoading, messages.length])
+
+  const openCatalog = async () => {
+    setCatalogOpen(true)
+    if (catalogItems.length === 0) {
+      try {
+        const res = await api.listAdminProducts()
+        setCatalogItems(res.products || [])
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   const handleSelectSession = async (sid: string) => {
     setActiveId(sid)
@@ -292,6 +323,14 @@ export function ChatWorkbench() {
               <div className="text-[13px] text-gray-500">深域租机 · 数码影像专属顾问</div>
             </div>
           </div>
+
+          <button
+            onClick={openCatalog}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+          >
+            <Camera className="h-4 w-4 text-blue-600" />
+            在租器材目录 (12)
+          </button>
         </header>
 
         {/* Conversation Feed */}
@@ -344,9 +383,17 @@ export function ChatWorkbench() {
                       className={`rounded-2xl px-5 py-3.5 ${
                         msg.role === 'user'
                           ? 'bg-blue-600 text-[15px] leading-7 text-white'
-                          : 'border border-gray-200/80 bg-white text-gray-800 shadow-2xs'
+                          : msg.is_human
+                            ? 'border border-emerald-200 bg-emerald-50/70 text-gray-900 shadow-2xs'
+                            : 'border border-gray-200/80 bg-white text-gray-800 shadow-2xs'
                       }`}
                     >
+                      {msg.is_human && (
+                        <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                          人工客服坐席 · 已接入为您跟进
+                        </div>
+                      )}
                       {msg.role === 'user' ? (
                         msg.content
                       ) : msg.content ? (
@@ -445,6 +492,59 @@ export function ChatWorkbench() {
           </div>
         </div>
       </main>
+
+      {/* Live 12-Device Rental Catalog Slide-Over Drawer */}
+      {catalogOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px]">
+          <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+              <div>
+                <div className="text-[15px] font-semibold text-gray-900">深域租机 · 在租器材目录</div>
+                <div className="text-xs text-gray-400">全部实拍真机 · 芝麻 ≥ 650 全额免押 · 3天起85折包邮</div>
+              </div>
+              <button
+                onClick={() => setCatalogOpen(false)}
+                className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {catalogItems.map((item) => (
+                <div
+                  key={item.sku}
+                  className="flex items-center gap-3.5 rounded-xl border border-gray-100 bg-gray-50/50 p-3 transition hover:border-blue-200 hover:bg-white"
+                >
+                  <img
+                    src={item.image_url}
+                    alt={item.name}
+                    className="h-16 w-16 shrink-0 rounded-lg border border-gray-100 bg-white object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-gray-900">{item.name}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-gray-500">{item.fabric}</div>
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <span className="tabular-nums text-[13px] font-bold text-blue-600">
+                        ¥{Number(item.tag_price_cny).toFixed(0)}
+                        <span className="text-[11px] font-normal text-gray-400">/天 · 可租 {item.total_stock} 台</span>
+                      </span>
+                      <button
+                        onClick={() => {
+                          setCatalogOpen(false)
+                          sendMessage(`我想了解 ${item.name}，租 3 天加上安心保一共多少钱？深圳门店现在有货吗？`)
+                        }}
+                        className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
+                      >
+                        咨询租借
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

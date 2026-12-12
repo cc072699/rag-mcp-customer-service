@@ -637,6 +637,49 @@ def list_admin_orders():
         }
 
 
+class CreateOrderRequest(BaseModel):
+    customer_name: str = Field(..., min_length=1, max_length=64)
+    customer_phone: str = Field(default="138****0000", max_length=32)
+    sku: str = Field(..., min_length=2, max_length=32)
+    days: int = Field(default=3, ge=1, le=90)
+    warehouse: str = Field(default="深圳海岸城体验店", max_length=64)
+    shipping_address: str = Field(default="深圳市南山区科技园", max_length=256)
+    include_insurance: bool = False
+
+
+@router.post("/admin/orders")
+def create_admin_order(req: CreateOrderRequest):
+    import uuid
+
+    ensure_seeded()
+    with get_db_session() as db:
+        prod = db.get(Product, req.sku)
+        if not prod:
+            raise HTTPException(status_code=404, detail=f"器材 SKU {req.sku} 不存在")
+        discount = 0.55 if req.days >= 15 else (0.72 if req.days >= 7 else (0.85 if req.days >= 3 else 1.0))
+        base_rent = round(prod.tag_price_cny * req.days * discount, 2)
+        ins_fee = 0.0 if req.days >= 15 else (min(199.0, max(19.0, round(base_rent * 0.15, 2))) if req.include_insurance else 0.0)
+        total = round(base_rent + ins_fee, 2)
+        oid = f"SY-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
+        ins_note = " + 安心保" if (req.include_insurance or req.days >= 15) else ""
+        order = Order(
+            order_id=oid,
+            customer_name=req.customer_name.strip(),
+            customer_email=req.customer_phone.strip(),
+            channel="门店/后台建单",
+            sku=prod.sku,
+            product_name=f"{prod.name}（租期 {req.days} 天{ins_note}）",
+            quantity=1,
+            amount_usd=total,
+            status="PROCESSING",
+            warehouse=req.warehouse,
+            shipping_address=req.shipping_address.strip(),
+        )
+        db.add(order)
+        db.flush()
+        return {"ok": True, "order_id": oid, "amount_cny": total, "product_name": order.product_name}
+
+
 @router.patch("/admin/orders/{order_id}")
 def update_admin_order_status(order_id: str, req: OrderStatusUpdateRequest):
     ensure_seeded()
