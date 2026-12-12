@@ -53,6 +53,77 @@ def save_feishu_webhook_url(url: str) -> dict[str, Any]:
     return get_bitable_status()
 
 
+_CACHED_CLI_USER_OPEN_ID: str | None = None
+
+
+def _get_cli_user_open_id() -> str:
+    """Resolve current authenticated lark-cli user open_id for zero-config Feishu Bot DM alerts."""
+    global _CACHED_CLI_USER_OPEN_ID
+    if _CACHED_CLI_USER_OPEN_ID is not None:
+        return _CACHED_CLI_USER_OPEN_ID
+    cli_bin = shutil.which("lark-cli")
+    if not cli_bin:
+        _CACHED_CLI_USER_OPEN_ID = ""
+        return ""
+    try:
+        proc = subprocess.run(
+            [cli_bin, "auth", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+        )
+        data = json.loads(proc.stdout or "{}")
+        oid = str((data.get("identities") or {}).get("user", {}).get("openId") or "").strip()
+        _CACHED_CLI_USER_OPEN_ID = oid
+        return oid
+    except Exception:
+        _CACHED_CLI_USER_OPEN_ID = ""
+        return ""
+
+
+def _send_lark_cli_bot_dm(title: str, lines: list[str], button_url: str = "") -> dict[str, Any]:
+    """Zero-config real Feishu Bot DM via authenticated lark-cli (--as bot --user-id <open_id>)."""
+    cli_bin = shutil.which("lark-cli")
+    open_id = _get_cli_user_open_id()
+    if not cli_bin or not open_id:
+        return {"ok": False, "skipped": True, "message": "未配置 Webhook 且未检测到 lark-cli 登录态"}
+
+    md_lines = [f"**{title}**", ""] + lines
+    if button_url:
+        md_lines.append(f"\n[点击打开飞书多维表格]({button_url})")
+    md_text = "\n".join(md_lines)
+    try:
+        proc = subprocess.run(
+            [
+                cli_bin,
+                "im",
+                "+messages-send",
+                "--as",
+                "bot",
+                "--user-id",
+                open_id,
+                "--markdown",
+                md_text,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        data = json.loads((proc.stdout or "").strip() or "{}")
+        ok = bool(data.get("ok"))
+        return {
+            "ok": ok,
+            "channel": "lark_cli_bot_dm",
+            "message": "已通过飞书应用机器人直推至本人飞书" if ok else (data.get("error", {}).get("message") or proc.stderr.strip() or "推送失败"),
+        }
+    except Exception as exc:
+        return {"ok": False, "channel": "lark_cli_bot_dm", "message": str(exc)}
+
+
 def send_feishu_bot_alert(
     title: str,
     lines: list[str],
@@ -61,10 +132,10 @@ def send_feishu_bot_alert(
     button_text: str = "",
     button_url: str = "",
 ) -> dict[str, Any]:
-    """Send an interactive Feishu Group Bot card alert."""
+    """Send an interactive Feishu Group Bot card alert, falling back to zero-config Feishu Bot DM via lark-cli."""
     url = get_feishu_webhook_url()
     if not url:
-        return {"ok": False, "skipped": True, "message": "未配置飞书群机器人 Webhook"}
+        return _send_lark_cli_bot_dm(title, lines, button_url=button_url)
 
     elements: list[dict[str, Any]] = [
         {"tag": "markdown", "content": "\n".join(lines)},
@@ -114,16 +185,20 @@ def get_bitable_status() -> dict[str, Any]:
     configured = bool(base_token and table_id and cli_ok)
     url = s.feishu_bitable_url.strip() or (f"https://feishu.cn/base/{base_token}" if base_token else "")
     webhook = get_feishu_webhook_url()
+    cli_open_id = _get_cli_user_open_id() if cli_ok else ""
     masked_webhook = (
-        f"{webhook[:38]}****{webhook[-6:]}" if len(webhook) > 48 else ("已配置" if webhook else "")
+        f"{webhook[:38]}****{webhook[-6:]}"
+        if len(webhook) > 48
+        else ("已配置群 Webhook" if webhook else ("飞书应用机器人直推已就绪" if cli_open_id else ""))
     )
     return {
         "configured": configured,
         "base_token": base_token,
         "table_id": table_id,
         "url": url,
-        "webhook_configured": bool(webhook),
+        "webhook_configured": bool(webhook or cli_open_id),
         "webhook_masked": masked_webhook,
+        "bot_dm_ready": bool(cli_open_id),
     }
 
 
