@@ -27,6 +27,7 @@ export interface UICard {
     | 'amap_delivery_card'
     | 'location_request_card'
     | 'refund_confirm_card'
+    | 'booking_guide_card'
   data: Record<string, any>
 }
 

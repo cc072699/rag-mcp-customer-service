@@ -422,6 +422,12 @@ def run_agent_turn(
     wants_logistics = any(k in q_low for k in ["物流", "快递", "还没到", "到哪", "骑手", "超时", "派送", "顺丰"])
     wants_inventory = any(k in q_low for k in ["库存", "有货", "缺货", "现货", "档期", "有没有货", "还有几台", "可租"])
     wants_group_buy = any(k in q_low for k in ["团租", "团购", "展会", "剧组", "批量", "企业采购", "报价", "专票", "对公", "月结"])
+    wants_booking = (
+        any(k in q_low for k in ["重新下单", "帮我下单", "直接下单", "我要下单", "下个单", "怎么下单", "去哪下单", "租三天", "租两天", "租五天", "租七天", "今天租", "今天 租"])
+        and not wants_refund
+        and not wants_group_buy
+        and not wants_address_change
+    )
     qty_match = _BULK_QTY_RE.search(user_query)
     bulk_qty = int(qty_match.group(1)) if qty_match else (10 if wants_group_buy else 0)
 
@@ -521,6 +527,54 @@ def run_agent_turn(
             inventory_data = inv_exec["result"]
             check_steps.append(f"直营门店实时库存核验完成（{inventory_data['count']} 家门店）")
             ui_cards.append({"type": "inventory_card", "data": inventory_data})
+
+    # 3c-2. Plan A: Compliant Mini-Program Booking Guide Card (no direct AI payment/order placement!)
+    booking_guide_data: dict[str, Any] | None = None
+    if wants_booking:
+        book_sku = sku or (order_data.get("sku") if order_data else None)
+        if not book_sku and history:
+            for m in reversed(history[-6:]):
+                found_s = _extract_sku(m.get("content", ""))
+                if found_s:
+                    book_sku = found_s
+                    break
+        if book_sku and book_sku in _SKU_UNIT_PRICE:
+            prod_name, base_daily = _SKU_UNIT_PRICE[book_sku]
+            cn_days_map = {"一天": 1, "两天": 2, "二天": 2, "三天": 3, "四天": 4, "五天": 5, "六天": 6, "七天": 7, "一周": 7, "十天": 10, "十五天": 15, "一个月": 30}
+            days = 3
+            dm = _RENT_DAYS_RE.search(user_query)
+            if dm:
+                days = max(1, min(30, int(dm.group(1))))
+            else:
+                for k_cn, v_cn in cn_days_map.items():
+                    if k_cn in user_query:
+                        days = v_cn
+                        break
+            if days >= 15:
+                disc, tier_label = 0.55, "月租档 55 折（送安心保）"
+            elif days >= 7:
+                disc, tier_label = 0.72, "周租档 72 折（双程顺丰包邮）"
+            elif days >= 3:
+                disc, tier_label = 0.85, "旅拍档 85 折（寄出顺丰包邮）"
+            else:
+                disc, tier_label = 1.0, "短租标准价"
+            rent_total = round(base_daily * days * disc)
+            ins_fee = 0 if days >= 15 else max(19, min(199, round(rent_total * 0.15)))
+            store_name = store_filter or (order_data.get("warehouse") if order_data else "深圳万象天地取还点")
+            booking_guide_data = {
+                "sku": book_sku,
+                "product_name": prod_name,
+                "days": days,
+                "tier_label": tier_label,
+                "base_daily": base_daily,
+                "rent_total": rent_total,
+                "insurance_fee": ins_fee,
+                "total_with_insurance": rent_total + ins_fee,
+                "warehouse": store_name,
+                "channel_tip": "微信 / 支付宝搜索「深域租机」官方小程序完成实名认证与芝麻信用免押下单",
+            }
+            check_steps.append(f"已生成合规小程序下单引导卡（{prod_name} · {days} 天 · ¥{rent_total}）")
+            ui_cards.append({"type": "booking_guide_card", "data": booking_guide_data})
 
     # 3d. Enterprise / Crew Bulk Rental High-Intent Handoff Card
     if wants_group_buy and not order_data:
@@ -802,7 +856,7 @@ def run_agent_turn(
         "你是国内数码影像同城租赁品牌「深域租机」的真人专属器材顾问「林小夏」。",
         "说话风格：专业、热情、简洁（2-4 句话说清重点），像真实的资深影像器材店顾问一样陪租客沟通。",
         "我们门店在租主力机型：大疆 Pocket 3(¥55/天)、索尼 A7M4(¥158/天)、富士 X100VI(¥119/天)、三星 S24 Ultra 演唱会神器(¥79/天)、大疆 Air 3S 无人机(¥138/天)、MacBook Pro 14 M4 Pro(¥109/天)、适马 24-70 F2.8 索尼E口(¥68/天)、大疆 RS4 Pro 稳定器(¥65/天)、iPad Pro 13(¥75/天)、PS5 Pro(¥69/天)、极米 4K 投影仪(¥59/天)、Meta Quest 3(¥72/天)。直营取还门店：深圳海岸城体验店、深圳万象天地取还点、广州天环广场店、杭州湖滨银泰店。",
-        "重要前台规范：1) 严禁把内部 SOP 原文、Markdown 表格源码、『根据品牌规范』『[来源: xxx]』或『客服应...』这类内部后台话术直接照搬给客户！请全部转化成对租客说的自然人话；2) 订单、距离、天气、库存必须严格以工具返回为准，绝不编造；3) 若客户未提供订单号/机型/位置，自然引导补充或点击定位授权卡片；4) 若知识库未直接命中，按资深器材顾问身份灵活解答推荐，不生硬拒绝。",
+        "重要前台规范：1) 严禁把内部 SOP 原文、Markdown 表格源码、『根据品牌规范』『[来源: xxx]』或『客服应...』这类内部后台话术直接照搬给客户！请全部转化成对租客说的自然人话；2) 订单、距离、天气、库存必须严格以工具返回为准，绝不编造；3) 若客户未提供订单号/机型/位置，自然引导补充或点击定位授权卡片；4) 若知识库未直接命中，按资深器材顾问身份灵活解答推荐，不生硬拒绝；5) 客服窗口仅负责咨询、算价、查单与售后，绝不承诺替客户直接扣款下单或私自建单，涉及下单须引导客户前往「深域租机」微信/支付宝官方小程序完成实名与芝麻免押下单。",
     ]
     if active_skill:
         system_parts.append(f"\n【当前激活服务规则：{active_skill.title}】\n{active_skill.body}")
@@ -812,6 +866,11 @@ def run_agent_turn(
         context_blocks.append("【已弹出浏览器位置授权卡片】请自然告知客户：可以直接点击下方「授权获取当前定位」按钮，或者直接发我您附近的地铁站/商圈名称，我立刻为您测算最近门店距离和同城闪送时间。")
     if amap_data:
         context_blocks.append(f"【高德地图 MCP 测距与实时天气结果】\n{amap_data}")
+    if booking_guide_data:
+        context_blocks.append(
+            f"【已弹出官方小程序下单引导卡片（客服窗口不直接扣款下单）】已为客户预填好配置：{booking_guide_data['product_name']}，租期 {booking_guide_data['days']} 天（{booking_guide_data['tier_label']}），纯租金 ¥{booking_guide_data['rent_total']}（可选 15% 安心保 ¥{booking_guide_data['insurance_fee']}），推荐取还门店：{booking_guide_data['warehouse']}。"
+            "请温和说明：为保障资金与隐私安全，实名认证、支付宝芝麻免押授权与支付需在官方小程序完成，请直接点击下方卡片复制配置前往「深域租机」官方小程序下单。"
+        )
     if refund_confirm_data:
         if refund_confirm_data.get("already_refunded"):
             context_blocks.append(

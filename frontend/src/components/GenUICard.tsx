@@ -52,6 +52,78 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
     message?: string
     cancelled?: boolean
   } | null>(null)
+  const [copiedBooking, setCopiedBooking] = useState(false)
+
+  if (card.type === 'booking_guide_card') {
+    const d = card.data
+    const copyConfig = () => {
+      const summary = `深域租机预约配置：${d.product_name}（${d.sku}）｜租期 ${d.days} 天（${d.tier_label}）｜纯租金 ¥${d.rent_total}（含安心保 ¥${d.total_with_insurance}）｜取还门店：${d.warehouse}`
+      navigator.clipboard?.writeText(summary).catch(() => {})
+      setCopiedBooking(true)
+      setTimeout(() => setCopiedBooking(false), 3500)
+    }
+
+    return (
+      <div className="overflow-hidden rounded-2xl border border-blue-200 bg-white shadow-xs">
+        <div className="flex items-center justify-between border-b border-blue-100 bg-blue-50/70 px-4 py-2.5">
+          <div className="flex items-center gap-2 text-[14px] font-semibold text-blue-900">
+            <span>官方小程序下单引导卡</span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-blue-700">
+              {d.tier_label}
+            </span>
+          </div>
+          <span className="text-[11px] text-blue-700">实名免押 · 官方收银台</span>
+        </div>
+
+        <div className="p-4">
+          <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-3">
+            <img
+              src={getProductImage(d.sku)}
+              alt={d.product_name}
+              className="h-12 w-12 shrink-0 rounded-lg border border-gray-200 object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px] font-medium text-gray-900">{d.product_name}</div>
+              <div className="mt-0.5 text-xs text-gray-500">
+                租期 {d.days} 天 · 推荐门店：{d.warehouse}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] text-gray-400">预估纯租金</div>
+              <div className="tabular-nums text-[16px] font-semibold text-blue-700">¥{d.rent_total}</div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between rounded-xl bg-emerald-50/60 px-3.5 py-2 text-xs text-emerald-900">
+            <span>可选 15%「安心保」碎屏/磕碰免赔 80%：+¥{d.insurance_fee}</span>
+            <span className="font-semibold">含保合计 ¥{d.total_with_insurance}</span>
+          </div>
+
+          <div className="mt-2.5 text-[11px] leading-relaxed text-gray-500">
+            合规提示：因涉及本人实名认证、支付宝芝麻信用免押授权及电子租赁协议签署，客服窗口不代扣款，请前往官方小程序完成下单。
+          </div>
+
+          <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onSendMessage?.(`帮我查下 ${d.product_name} 在各直营门店的实时现货库存`)}
+              className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-gray-600 transition hover:bg-gray-50"
+            >
+              查门店实时现货
+            </button>
+            <button
+              type="button"
+              onClick={copyConfig}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-700"
+            >
+              {copiedBooking ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
+              {copiedBooking ? '已复制配置！打开微信/支付宝搜索「深域租机」下单' : '复制配置 · 前往官方小程序下单'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   if (card.type === 'refund_confirm_card') {
     const d = card.data
