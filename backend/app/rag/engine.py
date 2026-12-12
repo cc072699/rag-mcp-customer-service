@@ -206,6 +206,51 @@ class HybridRAGEngine:
         self.reload_index()
         return True
 
+    def reindex_all(self, max_chunk_chars: int = 420) -> dict[str, Any]:
+        """Re-chunk and re-embed all stored KnowledgeDocs using the active embedding provider."""
+        init_db()
+        with get_db_session() as db:
+            docs = [
+                {
+                    "doc_id": d.doc_id,
+                    "title": d.title,
+                    "content": d.content,
+                    "source_type": d.source_type,
+                    "source_ref": d.source_ref,
+                }
+                for d in db.query(KnowledgeDoc).all()
+            ]
+        total_chunks = 0
+        provider = self._embedding_provider
+        for d in docs:
+            drafts = chunk_markdown_document(
+                d["doc_id"], d["title"], d["content"], max_chunk_chars=max_chunk_chars
+            )
+            vectors, provider = embed_texts([f"{x.section_path}\n{x.content}" for x in drafts])
+            self._embedding_provider = provider
+            with get_db_session() as db:
+                db.query(KnowledgeChunk).filter(KnowledgeChunk.doc_id == d["doc_id"]).delete()
+                doc_row = db.get(KnowledgeDoc, d["doc_id"])
+                if doc_row:
+                    doc_row.chunk_count = len(drafts)
+                    doc_row.updated_at = datetime.now(timezone.utc)
+                for draft, vec in zip(drafts, vectors):
+                    db.add(
+                        KnowledgeChunk(
+                            chunk_id=draft.chunk_id,
+                            doc_id=d["doc_id"],
+                            doc_title=d["title"],
+                            section_path=draft.section_path,
+                            content=draft.content,
+                            parent_content=draft.parent_content,
+                            embedding_json=json.dumps(vec),
+                            token_estimate=draft.token_estimate,
+                        )
+                    )
+            total_chunks += len(drafts)
+        self.reload_index()
+        return {"docs_reindexed": len(docs), "total_chunks": total_chunks, "provider": provider}
+
     def reload_index(self) -> None:
         init_db()
         with get_db_session() as db:
@@ -283,8 +328,8 @@ class HybridRAGEngine:
 
             raw_conf = 0.50 * v_score + 0.38 * lexical_overlap + 0.12 * b_norm
             # If zero multi-char terms matched AND semantic cosine is weak, dampen noise confidence
-            if bigram_hits == 0 and v_score < 0.25:
-                raw_conf *= 0.45
+            if bigram_hits == 0 and v_score < 0.35:
+                raw_conf *= 0.42
             confidence = min(1.0, raw_conf)
 
             short_sec = c["section_path"].split(" > ")[-1]

@@ -1037,3 +1037,82 @@ def put_admin_policy(req: PolicyUpdateRequest):
     ensure_seeded()
     updated = update_runtime_policy(req.model_dump(exclude_none=True))
     return {"ok": True, "policy": updated}
+
+
+class ReindexRequest(BaseModel):
+    max_chunk_chars: int = Field(default=420, ge=180, le=1200)
+
+
+class EmbeddingConfigRequest(BaseModel):
+    embedding_api_key: str = ""
+    embedding_base_url: str = "https://api.siliconflow.cn/v1"
+    embedding_model: str = "BAAI/bge-m3"
+
+
+@router.get("/knowledge/stats")
+def get_knowledge_stats():
+    from backend.app.rag.embeddings import get_active_embedding_info
+
+    rag = get_rag_engine()
+    rag.ensure_initialized()
+    emb = get_active_embedding_info()
+    with get_db_session() as db:
+        docs_count = db.query(KnowledgeDoc).count()
+        chunks_count = db.query(KnowledgeChunk).count()
+        feishu_docs = db.query(KnowledgeDoc).filter(KnowledgeDoc.source_type == "feishu_wiki").count()
+    return {
+        "docs_count": docs_count,
+        "chunks_count": chunks_count,
+        "feishu_docs_count": feishu_docs,
+        "embedding": emb,
+        "chunk_strategy": "Markdown 标题 + 表格完整保留父子切片 (BM25 + 向量 RRF 融合)",
+    }
+
+
+@router.post("/knowledge/reindex")
+def reindex_knowledge_base(req: ReindexRequest):
+    rag = get_rag_engine()
+    rag.ensure_initialized()
+    res = rag.reindex_all(max_chunk_chars=req.max_chunk_chars)
+    return {"ok": True, **res}
+
+
+@router.post("/settings/embedding")
+def save_embedding_config(req: EmbeddingConfigRequest):
+    from backend.app.rag.embeddings import embed_texts, get_active_embedding_info
+
+    env_path = get_settings().project_root / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    updates = {
+        "EMBEDDING_API_KEY": req.embedding_api_key.strip(),
+        "EMBEDDING_BASE_URL": req.embedding_base_url.strip(),
+        "EMBEDDING_MODEL": req.embedding_model.strip(),
+    }
+    seen: set[str] = set()
+    new_lines: list[str] = []
+    for ln in lines:
+        matched = False
+        for k, v in updates.items():
+            if ln.startswith(f"{k}="):
+                new_lines.append(f'{k}="{v}"')
+                seen.add(k)
+                matched = True
+                break
+        if not matched:
+            new_lines.append(ln)
+    for k, v in updates.items():
+        if k not in seen:
+            new_lines.append(f'{k}="{v}"')
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    get_settings.cache_clear()
+
+    # Probe embedding immediately and reindex all docs with the new embedding model
+    _, active_provider = embed_texts(["轻棉语服饰羊绒大衣洗护测试"])
+    rag = get_rag_engine()
+    reindex_res = rag.reindex_all()
+    return {
+        "ok": True,
+        "active_provider": active_provider,
+        "embedding": get_active_embedding_info(),
+        "reindex": reindex_res,
+    }

@@ -531,7 +531,7 @@ def run_agent_turn(
 
     has_business_hit = any([order_data, shipment_data, inventory_data, amap_data, ticket_data, handoff_data, wants_location_permission])
     is_explicit_oos = any(k in q_low for k in _EXPLICIT_OOS_HINTS)
-    should_refuse = (not has_business_hit and not rag_confident) and (is_explicit_oos or not _gs().has_live_llm)
+    should_refuse = (not has_business_hit) and (is_explicit_oos or (not rag_confident and not _gs().has_live_llm))
 
     if should_refuse:
         latency_ms = int((time.perf_counter() - t0) * 1000)
