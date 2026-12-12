@@ -142,7 +142,7 @@ def execute_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any
         result = {"error": str(exc)}
         ok = False
     latency_ms = int((time.perf_counter() - t0) * 1000)
-    server_name = "amap-maps" if tool_name == "query_amap_delivery" else "qingmianyu-commerce"
+    server_name = "amap-maps" if tool_name == "query_amap_delivery" else "shenyu-rental"
     return {
         "tool": tool_name,
         "server": server_name,

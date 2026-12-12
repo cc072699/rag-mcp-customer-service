@@ -200,7 +200,7 @@ def query_amap_delivery_and_weather(
                     nom = httpx.get(
                         "https://nominatim.openstreetmap.org/reverse",
                         params={"lat": lat, "lon": lng, "format": "json", "accept-language": "zh-CN", "zoom": 16},
-                        headers={"User-Agent": "QingMianYu-Support/1.0"},
+                        headers={"User-Agent": "ShenYuRental-Support/1.0"},
                         timeout=4.5,
                     )
                     if nom.status_code == 200:
@@ -257,7 +257,7 @@ def query_amap_delivery_and_weather(
                     nom = httpx.get(
                         "https://nominatim.openstreetmap.org/search",
                         params={"q": f"{city or ''} {clean_addr}".strip(), "format": "json", "limit": 1},
-                        headers={"User-Agent": "QingMianYu-Support/1.0"},
+                        headers={"User-Agent": "ShenYuRental-Support/1.0"},
                         timeout=4.0,
                     )
                     if nom.status_code == 200 and nom.json():

@@ -15,7 +15,7 @@ from backend.app.mcp_server.registry import execute_mcp_tool
 from backend.app.rag.feishu_sync import send_feishu_hitl_webhook
 
 
-_ORDER_ID_RE = re.compile(r"(SY-\d{8}-\d{4})", re.IGNORECASE)
+_ORDER_ID_RE = re.compile(r"(SY-\d{8}-[A-Z0-9]{4})", re.IGNORECASE)
 _SHORT_ORDER_RE = re.compile(r"(?:订单|单号|order)[^\d]{0,4}(\d{4})\b", re.IGNORECASE)
 _PHONE_LAST4_RE = re.compile(r"1[3-9]\d[\d\*]{4}(\d{4})|(?:尾号|后四位|后4位|手机)[^\d]{0,4}(\d{4})")
 _SKU_RE = re.compile(r"(SY-[A-Z0-9]{3,12})", re.IGNORECASE)
