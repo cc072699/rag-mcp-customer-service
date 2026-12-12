@@ -186,4 +186,17 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  getKnowledgeStats: () => req<any>('/api/knowledge/stats'),
+  reindexKnowledge: (maxChunkChars = 420) =>
+    req<any>('/api/knowledge/reindex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ max_chunk_chars: maxChunkChars }),
+    }),
+  saveEmbeddingConfig: (payload: { embedding_api_key: string; embedding_base_url: string; embedding_model: string }) =>
+    req<any>('/api/settings/embedding', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 }
