@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ExternalLink, Headphones, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
+import { Camera, ExternalLink, Headphones, Menu, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
 import { api, mySessions } from '../api'
 import type { ChatMessage, TakeoverState } from '../types'
 import { GenUICard } from './GenUICard'
@@ -62,6 +62,7 @@ export function ChatWorkbench() {
   const [takeoverBusy, setTakeoverBusy] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalogItems, setCatalogItems] = useState<any[]>([])
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const refreshSessions = async () => {
@@ -181,6 +182,7 @@ export function ChatWorkbench() {
   const handleSelectSession = async (sid: string) => {
     setActiveId(sid)
     localStorage.setItem(STORAGE_ACTIVE_KEY, sid)
+    setMobileMenuOpen(false)
     await loadHistory(sid)
   }
 
@@ -189,6 +191,8 @@ export function ChatWorkbench() {
     setActiveId(newId)
     localStorage.setItem(STORAGE_ACTIVE_KEY, newId)
     setMessages([])
+    setTakeover(null)
+    setMobileMenuOpen(false)
   }
 
   const handleDeleteSession = async (e: React.MouseEvent, sid: string) => {
@@ -328,9 +332,21 @@ export function ChatWorkbench() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#f7f8fa] text-gray-900">
-      {/* Left: Clean Persisted Chat History Sidebar (像真实现代客服 / 微信会话记录) */}
-      <aside className="flex w-68 shrink-0 flex-col border-r border-gray-200/80 bg-white">
+    <div className="relative flex h-dvh w-screen overflow-hidden bg-[#f7f8fa] text-gray-900">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] md:hidden"
+        />
+      )}
+
+      {/* Left: Clean Persisted Chat History Sidebar (Desktop fixed, Mobile slide-over drawer) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-gray-200/80 bg-white transition-transform duration-200 md:static md:w-68 md:translate-x-0 ${
+          mobileMenuOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+        }`}
+      >
         <div className="flex items-center justify-between px-4 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1D2129] text-sm font-bold text-white">
@@ -402,64 +418,75 @@ export function ChatWorkbench() {
 
       {/* Main: Spacious Human-Advisor Chat Canvas */}
       <main className="flex min-w-0 flex-1 flex-col bg-[#f7f8fa]">
-        <header className="flex items-center justify-between border-b border-gray-200/80 bg-white px-7 py-3.5">
-          <div className="flex items-center gap-3.5">
-            <div className="relative">
+        <header className="flex items-center justify-between gap-2 border-b border-gray-200/80 bg-white px-3 py-2.5 md:px-7 md:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5 md:gap-3.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="打开历史会话"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 md:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <div className="relative shrink-0">
               <img
                 src="/images/agent-avatar.jpg"
                 alt="林小夏"
-                className="h-10 w-10 rounded-full object-cover"
+                className="h-9 w-9 rounded-full object-cover md:h-10 md:w-10"
               />
               <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-semibold text-gray-900">林小夏</span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
-                  在线服务中
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 md:gap-2">
+                <span className="truncate text-[15px] font-semibold text-gray-900 md:text-base">林小夏</span>
+                <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 md:px-2.5 md:text-xs">
+                  在线
                 </span>
               </div>
-              <div className="text-[13px] text-gray-500">深域租机 · 数码影像专属顾问</div>
+              <div className="hidden truncate text-[13px] text-gray-500 sm:block">深域租机 · 数码影像专属顾问</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 md:gap-2.5">
             {takeover?.active ? (
               <button
                 disabled={takeoverBusy}
                 onClick={handleStopHuman}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-[13px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 md:gap-1.5 md:px-3.5 md:text-[13px]"
               >
                 <X className="h-3.5 w-3.5" />
-                结束人工 · 切回 AI
+                <span className="hidden sm:inline">结束人工 · 切回 AI</span>
+                <span className="sm:hidden">结束人工</span>
               </button>
             ) : (
               <button
                 disabled={takeoverBusy}
                 onClick={handleStartHuman}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 py-2 text-xs font-medium text-gray-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 md:gap-1.5 md:px-3.5 md:text-[13px]"
               >
-                <Headphones className="h-4 w-4 text-emerald-600" />
-                转人工客服
+                <Headphones className="h-3.5 w-3.5 text-emerald-600 md:h-4 md:w-4" />
+                <span className="hidden sm:inline">转人工客服</span>
+                <span className="sm:hidden">人工</span>
               </button>
             )}
             <button
               onClick={openCatalog}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-[13px] font-medium text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+              className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-2 text-xs font-medium text-gray-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 md:gap-1.5 md:px-3.5 md:text-[13px]"
             >
-              <Camera className="h-4 w-4 text-blue-600" />
-              在租器材目录 (12)
+              <Camera className="h-3.5 w-3.5 text-blue-600 md:h-4 md:w-4" />
+              <span className="hidden sm:inline">在租器材目录 (12)</span>
+              <span className="sm:hidden">器材(12)</span>
             </button>
           </div>
         </header>
 
         {takeover?.active && (
-          <div className="flex items-center justify-between border-b border-emerald-200 bg-emerald-50/90 px-7 py-2 text-[13px] text-emerald-900">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-900 md:px-7 md:text-[13px]">
+            <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
               <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-              <span className="font-medium">人工客服服务中（AI 自动回复已暂停）</span>
-              <span className="tabular-nums rounded bg-white/80 px-2 py-0.5 font-mono text-xs text-emerald-700">
-                无新消息 {formatCountdown(takeover.remaining_seconds)} 后自动切回 AI
+              <span className="font-medium">人工服务中（AI 已暂停）</span>
+              <span className="tabular-nums rounded bg-white/80 px-2 py-0.5 font-mono text-[11px] text-emerald-700 md:text-xs">
+                {formatCountdown(takeover.remaining_seconds)} 后自动切回 AI
               </span>
             </div>
             <button
@@ -467,13 +494,13 @@ export function ChatWorkbench() {
               onClick={handleStopHuman}
               className="text-xs font-medium text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
             >
-              自主关闭人工
+              自主关闭
             </button>
           </div>
         )}
 
         {/* Conversation Feed */}
-        <div className="flex-1 overflow-y-auto px-7 py-6">
+        <div className="flex-1 overflow-y-auto px-3 py-4 md:px-7 md:py-6">
           {historyLoading ? (
             <div className="py-20 text-center text-sm text-gray-400">正在加载历史对话…</div>
           ) : messages.length === 0 ? (
@@ -523,11 +550,11 @@ export function ChatWorkbench() {
                     <img
                       src="/images/agent-avatar.jpg"
                       alt="林小夏"
-                      className="mt-0.5 h-9 w-9 shrink-0 rounded-full object-cover"
+                      className="mt-0.5 hidden h-9 w-9 shrink-0 rounded-full object-cover sm:block"
                     />
                   )}
 
-                  <div className={`max-w-[84%] space-y-3 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                  <div className={`max-w-[94%] space-y-2.5 sm:max-w-[84%] sm:space-y-3 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                     <div
                       className={`rounded-2xl px-5 py-3.5 ${
                         msg.role === 'user'
@@ -601,16 +628,16 @@ export function ChatWorkbench() {
         </div>
 
         {/* Clean Composer */}
-        <div className="border-t border-gray-200/80 bg-white px-7 py-4">
+        <div className="border-t border-gray-200/80 bg-white px-3 py-3 md:px-7 md:py-4">
           <div className="mx-auto max-w-3xl">
             {messages.length > 0 && (
-              <div className="mb-2.5 flex flex-wrap gap-2">
+              <div className="mb-2 flex flex-nowrap gap-2 overflow-x-auto pb-1 md:mb-2.5 md:flex-wrap md:overflow-visible md:pb-0">
                 {STARTER_QUESTIONS.slice(0, 4).map((q) => (
                   <button
                     key={q.label}
                     disabled={loading}
                     onClick={() => sendMessage(q.text)}
-                    className="rounded-full border border-gray-200 bg-gray-50 px-3.5 py-1 text-[13px] text-gray-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                    className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs text-gray-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 md:px-3.5 md:text-[13px]"
                   >
                     {q.label}
                   </button>
@@ -622,21 +649,21 @@ export function ChatWorkbench() {
                 e.preventDefault()
                 sendMessage()
               }}
-              className="flex items-center gap-3"
+              className="flex items-center gap-2 md:gap-3"
             >
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="输入您想咨询的问题，按 Enter 发送…"
-                className="flex-1 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-[15px] text-gray-900 outline-none transition focus:border-blue-500 focus:bg-white"
+                placeholder="输入您想咨询的问题…"
+                className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-[14px] text-gray-900 outline-none transition focus:border-blue-500 focus:bg-white md:px-4 md:py-3 md:text-[15px]"
               />
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50 md:gap-2 md:px-5 md:py-3"
               >
                 <Send className="h-4 w-4" />
-                发送
+                <span>发送</span>
               </button>
             </form>
           </div>

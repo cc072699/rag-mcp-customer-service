@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Inbox,
   LayoutDashboard,
+  Menu,
   MessageSquareText,
   SlidersHorizontal,
 } from 'lucide-react'
@@ -32,6 +33,7 @@ const TAB_META: Record<AdminTab, { group: string; title: string }> = {
 
 function AdminPortal({ onLogout }: { onLogout: () => void }) {
   const [statusOpen, setStatusOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [adminTab, setAdminTab] = useState<AdminTab>('dashboard')
   const [pendingHitl, setPendingHitl] = useState(0)
   const [gapCount, setGapCount] = useState(0)
@@ -81,9 +83,21 @@ function AdminPortal({ onLogout }: { onLogout: () => void }) {
   const currentMeta = TAB_META[adminTab]
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#F7F8FA] text-[#1D2129]">
-      {/* Airy Light Enterprise Sidebar (Feishu / Linear inspired) */}
-      <aside className="flex w-[228px] shrink-0 flex-col border-r border-[#E8EAEF] bg-[#FAFAFB] select-none">
+    <div className="relative flex h-dvh w-screen overflow-hidden bg-[#F7F8FA] text-[#1D2129]">
+      {/* Mobile Nav Backdrop */}
+      {mobileNavOpen && (
+        <div
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-30 bg-black/30 backdrop-blur-[1px] lg:hidden"
+        />
+      )}
+
+      {/* Airy Light Enterprise Sidebar (Desktop fixed, Mobile slide-over drawer) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-[236px] shrink-0 flex-col border-r border-[#E8EAEF] bg-[#FAFAFB] select-none transition-transform duration-200 lg:static lg:w-[228px] lg:translate-x-0 ${
+          mobileNavOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
+        }`}
+      >
         <div className="flex h-[56px] items-center gap-2.5 border-b border-[#ECEEF2] px-4">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1D2129] text-[13px] font-semibold text-white shadow-xs">
             深
@@ -106,7 +120,10 @@ function AdminPortal({ onLogout }: { onLogout: () => void }) {
                   return (
                     <button
                       key={item.id}
-                      onClick={() => setAdminTab(item.id)}
+                      onClick={() => {
+                        setAdminTab(item.id)
+                        setMobileNavOpen(false)
+                      }}
                       className={`group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-all ${
                         active
                           ? 'bg-white font-medium text-[#1D2129] shadow-[0_1px_2px_rgba(16,24,40,0.06)] ring-1 ring-[#E4E7EC]'
@@ -153,25 +170,34 @@ function AdminPortal({ onLogout }: { onLogout: () => void }) {
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-[56px] shrink-0 items-center justify-between border-b border-[#E8EAEF] bg-white px-6">
-          <div className="flex items-center gap-1.5 text-[13px]">
-            <span className="text-[#86909C]">{currentMeta.group}</span>
-            <ChevronRight className="h-3.5 w-3.5 text-[#C9CDD4]" />
-            <span className="font-semibold text-[#1D2129]">{currentMeta.title}</span>
+        <header className="flex h-[56px] shrink-0 items-center justify-between gap-2 border-b border-[#E8EAEF] bg-white px-3.5 lg:px-6">
+          <div className="flex min-w-0 items-center gap-2 text-[13px]">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="打开后台菜单"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E4E7EC] text-[#4E5969] hover:bg-[#F7F8FA] lg:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <span className="hidden text-[#86909C] sm:inline">{currentMeta.group}</span>
+            <ChevronRight className="hidden h-3.5 w-3.5 text-[#C9CDD4] sm:inline" />
+            <span className="truncate font-semibold text-[#1D2129]">{currentMeta.title}</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 lg:gap-3">
             <a
               href="/"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white px-3 py-1.5 text-[12px] font-medium text-[#344054] transition hover:border-[#3370FF] hover:text-[#3370FF]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E4E7EC] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#344054] transition hover:border-[#3370FF] hover:text-[#3370FF] lg:gap-1.5 lg:px-3"
             >
-              <span>客户咨询前台</span>
+              <span className="hidden sm:inline">客户咨询前台</span>
+              <span className="sm:hidden">前台</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
-            <div className="h-4 w-px bg-[#E8EAEF]" />
-            <div className="flex items-center gap-2">
+            <div className="hidden h-4 w-px bg-[#E8EAEF] sm:block" />
+            <div className="hidden items-center gap-2 sm:flex">
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#EEF4FF] text-[12px] font-semibold text-[#3370FF]">
                 客
               </div>

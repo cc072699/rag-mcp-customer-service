@@ -151,8 +151,8 @@ export function AdminLogin({ onSuccess }: { onSuccess: () => void }) {
   }
 
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[#F4F6FA]">
-      <form onSubmit={submit} className="w-[360px] rounded-2xl border border-[#E5E6EB] bg-white p-8 shadow-sm">
+    <div className="flex h-dvh w-screen items-center justify-center bg-[#F4F6FA] px-4">
+      <form onSubmit={submit} className="w-full max-w-[360px] rounded-2xl border border-[#E5E6EB] bg-white p-6 shadow-sm sm:p-8">
         <div className="flex items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1D2129] text-[15px] font-bold text-white">
             深

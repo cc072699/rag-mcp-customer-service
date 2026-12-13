@@ -139,8 +139,12 @@ export function FlowMonitorView({ refreshSignal }: Props) {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-[#e5e6eb] bg-white">
-        {/* Left: Grouped Multi-Turn Sessions */}
-        <aside className="flex w-[280px] shrink-0 flex-col border-r border-[#e5e6eb]">
+        {/* Left: Grouped Multi-Turn Sessions (Full width on mobile when no session opened) */}
+        <aside
+          className={`${
+            selectedSessionId ? 'hidden lg:flex' : 'flex'
+          } w-full shrink-0 flex-col border-r border-[#e5e6eb] lg:w-[280px]`}
+        >
           <div className="flex items-center gap-2 border-b border-[#e5e6eb] p-3">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#86909c]" />
@@ -204,14 +208,25 @@ export function FlowMonitorView({ refreshSignal }: Props) {
         </aside>
 
         {/* Center: Full Multi-Turn Transcript + Human Takeover Input */}
-        <section className="flex min-w-0 flex-1 flex-col border-r border-[#e5e6eb] bg-[#fafbfc]">
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#e5e6eb] bg-white px-4">
-            <div className="min-w-0">
-              <span className="text-[13px] font-medium text-[#1d2129]">
+        <section
+          className={`${
+            selectedSessionId ? 'flex' : 'hidden lg:flex'
+          } min-w-0 flex-1 flex-col border-r border-[#e5e6eb] bg-[#fafbfc]`}
+        >
+          <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e6eb] bg-white px-3 py-2 lg:px-4">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedSessionId(null)}
+                className="rounded border border-[#e5e6eb] px-2 py-0.5 text-[11px] text-[#4e5969] hover:bg-[#f7f8fa] lg:hidden"
+              >
+                ← 列表
+              </button>
+              <span className="truncate text-[13px] font-medium text-[#1d2129]">
                 {activeSession ? `${activeSession.customer_name} 的完整会话` : '请选择左侧会话'}
               </span>
               {activeSession && (
-                <span className="ml-2 font-mono text-[11px] text-[#86909c]">{activeSession.session_id}</span>
+                <span className="hidden font-mono text-[11px] text-[#86909c] sm:inline">{activeSession.session_id}</span>
               )}
             </div>
             {activeSession && (
@@ -329,7 +344,7 @@ export function FlowMonitorView({ refreshSignal }: Props) {
         </section>
 
         {/* Right: Turn QA & Tool Trace Inspector */}
-        <aside className="flex w-[340px] shrink-0 flex-col overflow-y-auto bg-white p-4">
+        <aside className="hidden w-[340px] shrink-0 flex-col overflow-y-auto bg-white p-4 xl:flex">
           <div className="mb-3 border-b border-[#f0f1f5] pb-2.5 text-[13px] font-medium text-[#1d2129]">
             单轮质检与执行追踪
           </div>
