@@ -1,10 +1,53 @@
 import type { ChatMessage, KnowledgeDocItem, TakeoverState, TicketItem } from './types'
 
+const TOKEN_KEY = 'sy_admin_token'
+const MY_SESSIONS_KEY = 'sy_my_sessions'
+
+export const auth = {
+  getToken: () => localStorage.getItem(TOKEN_KEY) || '',
+  setToken: (t: string) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
+/** Session ids owned by this browser (customer side never lists other visitors' conversations). */
+export const mySessions = {
+  list: (): string[] => {
+    try {
+      return JSON.parse(localStorage.getItem(MY_SESSIONS_KEY) || '[]')
+    } catch {
+      return []
+    }
+  },
+  add: (id: string) => {
+    const cur = mySessions.list()
+    if (!cur.includes(id)) localStorage.setItem(MY_SESSIONS_KEY, JSON.stringify([id, ...cur].slice(0, 50)))
+  },
+  remove: (id: string) =>
+    localStorage.setItem(MY_SESSIONS_KEY, JSON.stringify(mySessions.list().filter((x) => x !== id))),
+}
+
+function friendlyError(txt: string, status: number): string {
+  try {
+    const j = JSON.parse(txt)
+    if (typeof j?.detail === 'string') return j.detail
+  } catch {
+    // not json
+  }
+  return txt || `HTTP ${status}`
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+  const token = auth.getToken()
+  const headers = new Headers(init?.headers || {})
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const res = await fetch(url, { ...init, headers })
   if (!res.ok) {
     const txt = await res.text()
-    throw new Error(txt || `HTTP ${res.status}`)
+    if (res.status === 401 && url.startsWith('/api/') && !url.startsWith('/api/auth')) {
+      auth.clear()
+      window.dispatchEvent(new Event('sy-auth-required'))
+    }
+    throw new Error(friendlyError(txt, res.status))
   }
   return res.json() as Promise<T>
 }
@@ -136,7 +179,18 @@ export const api = {
   analyticsOverview: () => req<any>('/api/analytics/overview'),
   getEvalReport: () => req<any>('/api/eval/report'),
   runEval: () => req<any>('/api/eval/run', { method: 'POST' }),
-  listChatSessions: () => req<{ sessions: any[] }>('/api/chat/sessions'),
+  listChatSessions: () =>
+    req<{ sessions: any[] }>(`/api/chat/sessions?ids=${encodeURIComponent(mySessions.list().join(','))}`),
+  authStatus: () => req<{ auth_enabled: boolean }>('/api/auth/status'),
+  login: (password: string) =>
+    req<{ ok: boolean; token: string; auth_enabled: boolean }>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+  deepHealth: () => req<any>('/api/health/deep'),
+  runBackup: () => req<any>('/api/admin/backup', { method: 'POST' }),
+  listCatalog: () => req<{ products: any[] }>('/api/catalog'),
   getChatHistory: (sessionId: string) =>
     req<{ session_id: string; messages: any[]; takeover?: TakeoverState }>(
       `/api/chat/history/${encodeURIComponent(sessionId)}`

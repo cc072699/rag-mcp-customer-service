@@ -519,25 +519,6 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
       { label: '当前进度', value: status },
     ]
 
-    const handleDecision = async (decision: 'approve' | 'reject') => {
-      setDeciding(true)
-      try {
-        const res = await api.decideTicket(
-          t.ticket_id,
-          decision,
-          decision === 'approve'
-            ? isSalesLead
-              ? '外贸主管已接管高意向询盘并安排发送正式报价单'
-              : '售后主管已批准高风险申请并完成业务落库'
-            : '主管复核后暂缓处理'
-        )
-        setLocalStatus(res.status)
-        onTicketUpdated?.()
-      } finally {
-        setDeciding(false)
-      }
-    }
-
     return (
       <div className="relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 shadow-xs">
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -581,33 +562,17 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
           {t.recommendation || t.hitl_reason || t.reason}
         </div>
 
-        {/* Action Footer */}
+        {/* Customer-facing footer is read-only: approvals can only be made by operators in /admin */}
         <div className="mt-4 flex items-center justify-end gap-2.5">
           {isPending ? (
-            <>
-              <button
-                disabled={deciding}
-                onClick={() => handleDecision('reject')}
-                className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-50"
-              >
-                <X className="h-4 w-4" /> 暂不处理
-              </button>
-              <button
-                disabled={deciding}
-                onClick={() => handleDecision('approve')}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium text-white transition disabled:opacity-50 ${
-                  isSalesLead ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'
-                }`}
-              >
-                <Check className="h-4 w-4" />
-                <span>{t.cta_label || '同意并执行'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </>
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+              已提交运营主管审批，结果将在本对话主动通知您
+            </div>
           ) : (
             <div className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
               <CheckCircle2 className="h-4 w-4" />
-              <span>{status === 'APPROVED' ? '已确认并同步业务系统' : `状态：${status}`}</span>
+              <span>{status === 'APPROVED' ? '主管已批准' : status === 'REJECTED' ? '主管已驳回' : `状态：${status}`}</span>
             </div>
           )}
         </div>

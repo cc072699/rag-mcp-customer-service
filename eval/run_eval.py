@@ -10,6 +10,35 @@ from backend.app.agent.orchestrator import run_agent_turn
 from backend.app.core.config import get_settings
 
 
+def _snapshot_live_state() -> dict[str, Any]:
+    from backend.app.db.models import AfterSalesTicket, Order
+    from backend.app.db.session import get_db_session
+
+    with get_db_session() as db:
+        return {
+            "ticket_ids": {t for (t,) in db.query(AfterSalesTicket.ticket_id).all()},
+            "order_status": {o: st for o, st in db.query(Order.order_id, Order.status).all()},
+        }
+
+
+def _restore_live_state(snapshot: dict[str, Any]) -> None:
+    from backend.app.db.models import AfterSalesTicket, ConversationLog, Order
+    from backend.app.db.session import get_db_session
+
+    try:
+        with get_db_session() as db:
+            db.query(ConversationLog).filter(ConversationLog.session_id.like("eval-%")).delete(synchronize_session=False)
+            for (tid,) in db.query(AfterSalesTicket.ticket_id).all():
+                if tid not in snapshot["ticket_ids"]:
+                    db.query(AfterSalesTicket).filter(AfterSalesTicket.ticket_id == tid).delete(synchronize_session=False)
+            for oid, st in snapshot["order_status"].items():
+                row = db.get(Order, oid)
+                if row is not None and row.status != st:
+                    row.status = st
+    except Exception:
+        pass
+
+
 def run_evaluation(save_report: bool = True) -> dict[str, Any]:
     import os
     from backend.app.core.config import get_settings as _get_settings
@@ -37,6 +66,8 @@ def _run_evaluation_inner(save_report: bool = True) -> dict[str, Any]:
     by_category: dict[str, dict[str, int]] = {}
     total_latency = 0
     total_cost = 0.0
+
+    snapshot = _snapshot_live_state()
 
     for case in cases:
         cat = case["category"]
@@ -128,18 +159,8 @@ def _run_evaluation_inner(save_report: bool = True) -> dict[str, Any]:
         out_path = root / "eval" / "last_report.json"
         out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Clean up synthetic eval logs & tickets so the live Merchant Admin stays spotless
-    try:
-        from backend.app.db.models import AfterSalesTicket, ConversationLog
-        from backend.app.db.session import get_db_session
-
-        with get_db_session() as db:
-            db.query(ConversationLog).filter(ConversationLog.session_id.like("eval-%")).delete(synchronize_session=False)
-            db.query(AfterSalesTicket).filter(
-                ~AfterSalesTicket.ticket_id.in_(["TK-20261210-001", "TK-20261210-002"])
-            ).delete(synchronize_session=False)
-    except Exception:
-        pass
+    # Remove ONLY what this evaluation created; never touch real operator tickets or orders.
+    _restore_live_state(snapshot)
 
     return report
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Camera, ExternalLink, Headphones, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
-import { api } from '../api'
+import { api, mySessions } from '../api'
 import type { ChatMessage, TakeoverState } from '../types'
 import { GenUICard } from './GenUICard'
 import { RichText } from './RichText'
@@ -20,6 +20,11 @@ interface SavedSession {
 }
 
 const STORAGE_ACTIVE_KEY = 'sy_active_session_id'
+
+function newSessionId(): string {
+  const rnd = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID().replace(/-/g, '').slice(0, 16) : Math.random().toString(36).slice(2, 18)
+  return `chat-${rnd}`
+}
 
 const STARTER_QUESTIONS = [
   {
@@ -47,7 +52,7 @@ const STARTER_QUESTIONS = [
 export function ChatWorkbench() {
   const [sessions, setSessions] = useState<SavedSession[]>([])
   const [activeId, setActiveId] = useState<string>(() => {
-    return localStorage.getItem(STORAGE_ACTIVE_KEY) || `chat-${Date.now().toString(36)}`
+    return localStorage.getItem(STORAGE_ACTIVE_KEY) || newSessionId()
   })
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
@@ -165,7 +170,7 @@ export function ChatWorkbench() {
     setCatalogOpen(true)
     if (catalogItems.length === 0) {
       try {
-        const res = await api.listAdminProducts()
+        const res = await api.listCatalog()
         setCatalogItems(res.products || [])
       } catch {
         // ignore
@@ -180,7 +185,7 @@ export function ChatWorkbench() {
   }
 
   const handleNewChat = () => {
-    const newId = `chat-${Date.now().toString(36)}`
+    const newId = newSessionId()
     setActiveId(newId)
     localStorage.setItem(STORAGE_ACTIVE_KEY, newId)
     setMessages([])
@@ -189,6 +194,7 @@ export function ChatWorkbench() {
   const handleDeleteSession = async (e: React.MouseEvent, sid: string) => {
     e.stopPropagation()
     await api.deleteChatHistory(sid)
+    mySessions.remove(sid)
     const nextList = await refreshSessions()
     if (sid === activeId) {
       if (nextList.length > 0) {
@@ -204,6 +210,7 @@ export function ChatWorkbench() {
     if (!query || loading) return
     setInput('')
     setLoading(true)
+    mySessions.add(activeId)
 
     const visibleUserText = query.replace(/\s*\[GPS:[^\]]+\]\s*/gi, '').trim() || '已授权当前定位，帮我查最近门店距离'
     const userMsg: ChatMessage = {

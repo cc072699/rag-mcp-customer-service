@@ -482,27 +482,83 @@ def trigger_eval_run():
 
 # ---------- Chat History Persistence (SQLite) ----------
 @router.get("/chat/sessions")
-def list_chat_sessions():
+def list_chat_sessions(ids: str = ""):
+    """Customer-side history list. In production mode (ADMIN_PASSWORD set) a visitor only sees the
+    session ids their own browser holds, so one customer can never enumerate another's conversations."""
     ensure_seeded()
+    prod_mode = bool(get_settings().admin_password)
+    own_ids = {x.strip() for x in ids.split(",") if x.strip()}
+    if prod_mode and not own_ids:
+        return {"sessions": []}
     with get_db_session() as db:
-        rows = (
+        q = (
             db.query(ConversationLog)
             .filter(~ConversationLog.session_id.like("eval-%"))
             .filter(~ConversationLog.session_id.like("test-%"))
-            .order_by(ConversationLog.created_at.desc())
-            .all()
         )
+        if prod_mode:
+            q = q.filter(ConversationLog.session_id.in_(own_ids))
+        rows = q.order_by(ConversationLog.created_at.desc()).all()
         seen: dict[str, dict[str, Any]] = {}
         for r in rows:
             if r.session_id not in seen:
+                title_src = r.user_message if not r.user_message.startswith("[") else r.assistant_reply
                 seen[r.session_id] = {
                     "session_id": r.session_id,
-                    "title": r.user_message[:22] + ("…" if len(r.user_message) > 22 else ""),
+                    "title": title_src[:22] + ("…" if len(title_src) > 22 else ""),
                     "customer_name": r.customer_name,
-                    "preview": r.user_message[:40],
+                    "preview": title_src[:40],
                     "updated_at": r.created_at.strftime("%m-%d %H:%M"),
                 }
         return {"sessions": list(seen.values())}
+
+
+class LoginRequest(BaseModel):
+    password: str = ""
+
+
+@router.get("/auth/status")
+def auth_status():
+    return {"auth_enabled": bool(get_settings().admin_password)}
+
+
+@router.post("/auth/login")
+def auth_login(req: LoginRequest):
+    from backend.app.core.security import check_password, issue_token
+
+    if not get_settings().admin_password:
+        return {"ok": True, "token": "", "auth_enabled": False}
+    if not check_password(req.password):
+        raise HTTPException(status_code=401, detail="密码错误")
+    return {"ok": True, "token": issue_token(), "auth_enabled": True}
+
+
+@router.get("/health/deep")
+def health_deep():
+    from backend.app.core.ops import deep_health
+
+    return deep_health()
+
+
+@router.post("/admin/backup")
+def admin_backup():
+    from backend.app.core.ops import backup_database, list_backups
+
+    res = backup_database()
+    return {**res, "backups": list_backups()}
+
+
+@router.get("/admin/backups")
+def admin_backups():
+    from backend.app.core.ops import list_backups
+
+    return {"backups": list_backups()}
+
+
+@router.get("/catalog")
+def public_catalog():
+    """Public read-only catalog for the customer-facing equipment drawer (no admin API exposure)."""
+    return list_admin_products()
 
 
 @router.get("/chat/history/{session_id}")

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import json
+import logging
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,15 +15,37 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.app.api.routes import router as api_router
 from backend.app.core.config import get_settings
+from backend.app.core.security import SecurityMiddleware
 from backend.app.db.seed import ensure_seeded
 from backend.app.mcp_server.registry import TOOL_DEFINITIONS, execute_mcp_tool
 from backend.app.rag.engine import get_rag_engine
 
 
+def _auto_backup_loop() -> None:
+    """Daily consistent SQLite snapshot (keeps last N); first snapshot is taken shortly after boot."""
+    from backend.app.core.ops import backup_database, list_backups
+
+    time.sleep(30)
+    while True:
+        try:
+            latest = list_backups()
+            fresh = False
+            if latest:
+                age = time.time() - (Path(__file__).resolve().parents[2] / "data" / "backups" / latest[0]["name"]).stat().st_mtime
+                fresh = age < 20 * 3600
+            if not fresh:
+                backup_database()
+        except Exception:
+            logging.getLogger("shenyu.ops").exception("auto backup failed")
+        time.sleep(6 * 3600)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     ensure_seeded()
     get_rag_engine().ensure_initialized()
+    threading.Thread(target=_auto_backup_loop, daemon=True, name="auto-backup").start()
     yield
 
 
@@ -31,13 +56,16 @@ def create_app() -> FastAPI:
         version="1.0.0",
         lifespan=lifespan,
     )
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=origins,
+        allow_credentials=False,  # auth uses Bearer / X-Admin-Token headers, never cookies
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
+    app.add_middleware(SecurityMiddleware)
     app.include_router(api_router)
 
     # Standard MCP Streamable HTTP JSON-RPC 2.0 endpoint (compatible with Cursor, Claude, Dify, Coze & Remote MCP Client)

@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     feishu_bitable_url: str = ""
     feishu_webhook_url: str = ""
 
+    # Production hardening
+    admin_password: str = ""  # empty = open dev mode; set to enable operator login + protected admin APIs
+    chat_rate_limit_per_min: int = 30
+    cors_origins: str = "*"
+    backup_keep: int = 7
+
     @property
     def project_root(self) -> Path:
         return PROJECT_ROOT

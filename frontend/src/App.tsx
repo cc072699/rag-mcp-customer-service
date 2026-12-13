@@ -9,7 +9,8 @@ import {
   MessageSquareText,
   SlidersHorizontal,
 } from 'lucide-react'
-import { api } from './api'
+import { api, auth } from './api'
+import { AdminLogin, SystemStatusModal } from './components/AdminSystem'
 import { BusinessDataHub } from './components/BusinessDataHub'
 import { ChatWorkbench } from './components/ChatWorkbench'
 import { DashboardView } from './components/DashboardView'
@@ -29,7 +30,8 @@ const TAB_META: Record<AdminTab, { group: string; title: string }> = {
   data: { group: '辅助联调', title: '业务数据底座' },
 }
 
-function AdminPortal() {
+function AdminPortal({ onLogout }: { onLogout: () => void }) {
+  const [statusOpen, setStatusOpen] = useState(false)
   const [adminTab, setAdminTab] = useState<AdminTab>('dashboard')
   const [pendingHitl, setPendingHitl] = useState(0)
   const [gapCount, setGapCount] = useState(0)
@@ -135,12 +137,16 @@ function AdminPortal() {
         </nav>
 
         <div className="border-t border-[#ECEEF2] p-3">
-          <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-[12px] ring-1 ring-[#ECEEF2]">
+          <div
+            onClick={() => setStatusOpen(true)}
+            title="点击查看系统运行状态 / 备份"
+            className="flex cursor-pointer items-center justify-between rounded-lg bg-white px-3 py-2 text-[12px] ring-1 ring-[#ECEEF2] transition hover:ring-[#3370FF]"
+          >
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#00B42A]" />
               <span className="font-medium text-[#4E5969]">接待引擎在线</span>
             </div>
-            <span className="font-mono text-[11px] text-[#86909C]">v1.4</span>
+            <span className="font-mono text-[11px] text-[#86909C]">v1.6</span>
           </div>
         </div>
       </aside>
@@ -188,11 +194,40 @@ function AdminPortal() {
           {adminTab === 'data' && <BusinessDataHub />}
         </main>
       </div>
+      {statusOpen && <SystemStatusModal onClose={() => setStatusOpen(false)} onLogout={onLogout} />}
     </div>
   )
 }
 
+function AdminGate() {
+  const [state, setState] = useState<'checking' | 'login' | 'ok'>('checking')
+
+  const check = async () => {
+    try {
+      const st = await api.authStatus()
+      if (!st.auth_enabled) return setState('ok')
+      if (!auth.getToken()) return setState('login')
+      // Validate the stored token against a protected endpoint
+      await api.getAdminDashboard()
+      setState('ok')
+    } catch {
+      setState('login')
+    }
+  }
+
+  useEffect(() => {
+    check()
+    const onExpired = () => setState('login')
+    window.addEventListener('sy-auth-required', onExpired)
+    return () => window.removeEventListener('sy-auth-required', onExpired)
+  }, [])
+
+  if (state === 'checking') return <div className="flex h-screen items-center justify-center text-[13px] text-[#86909C]">加载中…</div>
+  if (state === 'login') return <AdminLogin onSuccess={() => setState('ok')} />
+  return <AdminPortal onLogout={() => setState('login')} />
+}
+
 export default function App() {
   const isAdmin = window.location.pathname.startsWith('/admin')
-  return isAdmin ? <AdminPortal /> : <ChatWorkbench />
+  return isAdmin ? <AdminGate /> : <ChatWorkbench />
 }

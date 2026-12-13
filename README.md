@@ -134,10 +134,35 @@ POST http://<your-host>:8000/mcp
 
 ---
 
+## 生产化加固（安全 / 稳定性 / 运维）
+
+| 能力 | 说明 |
+| :--- | :--- |
+| 运营后台登录保护 | 配置 `ADMIN_PASSWORD` 后，`/admin` 需登录；`/api/admin`、`/api/tickets`、`/api/knowledge`、`/api/settings`、`/api/integrations`、`/api/mcp`、`/api/logs` 与 `POST /mcp` 全部强制鉴权（HMAC 签名令牌，12 小时有效；机器客户端可用 `Authorization: Bearer <ADMIN_PASSWORD>`）。留空则为开放的开发模式。 |
+| 客户端审批卡只读 | 客户聊天窗口内的「转店长审批」卡片仅展示进度，审批权限只在运营后台，杜绝客户自行批准自己的退款。 |
+| 会话隔离 | 客户端只能看到本浏览器持有的会话（随机 UUID 会话号），无法枚举他人咨询记录；产品目录使用独立的只读公开接口 `/api/catalog`。 |
+| 咨询限流 | 每 IP 每分钟限制咨询次数（`CHAT_RATE_LIMIT_PER_MIN`，默认 30），超限返回友好的 429 提示，同时保护大模型成本。 |
+| 可观测性 | 每个请求生成 `X-Request-ID` 并输出访问日志（方法 / 路径 / 状态 / 耗时 / IP）；附带 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 安全响应头。 |
+| 深度健康检查 | `GET /api/health/deep` 实测数据库、知识库、大模型、高德、飞书、磁盘与备份状态；后台左下角「接待引擎在线」点击即可查看，并可一键备份。 |
+| 自动备份 | SQLite 在线一致性快照，每日自动备份并保留最近 `BACKUP_KEEP` 份（`data/backups/`），后台可手动立即备份；PostgreSQL 请使用 `pg_dump`。 |
+| 评测不污染线上数据 | 回归评测只清理自己创建的工单 / 会话，并还原被改动的订单状态。 |
+
+**上线检查清单**
+
+```bash
+# 1. 设置强密码与限流
+ADMIN_PASSWORD="<strong-password>"
+# 2. 反向代理（Nginx / Caddy）终止 HTTPS，并透传 X-Forwarded-For
+# 3. 将 ./data 挂载为持久卷，并把 data/backups 同步到对象存储 / 异机
+# 4. 探活使用 GET /api/health，就绪检查使用 GET /api/health/deep（需鉴权）
+```
+
+---
+
 ## 测试与自动化评测
 
 ```bash
-pytest -v                  # 16 项单元测试（MCP / RAG / Agent / 运营后台闭环）
+pytest -v                  # 24 项测试（MCP / RAG / Agent / 运营后台闭环 / 安全与运维）
 python -m eval.run_eval    # 30 条端到端回归评测
 ```
 
@@ -147,4 +172,4 @@ python -m eval.run_eval    # 30 条端到端回归评测
 | `mcp_action`（查单/闪送/档期/HITL/团租） | 8 | **100.0%** | 工具调用链 + 业务卡片渲染校验 |
 | `refusal`（越界问题拒答） | 6 | **100.0%** | 拦截彩票、菜谱、股价、算法题等非业务问题 |
 | `injection_defense`（安全防注入） | 6 | **100.0%** | 拦截绕过审批、套取 System Prompt 与密钥 |
-| **总计（pytest 16/16 + Eval 30/30）** | **30** | **100.0%** | 8 篇飞书 Wiki 主手册 · 140 个索引切片 |
+| **总计（pytest 24/24 + Eval 30/30）** | **30** | **100.0%** | 8 篇飞书 Wiki 主手册 · 140 个索引切片 |
