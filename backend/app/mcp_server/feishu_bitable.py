@@ -241,7 +241,30 @@ def _find_bitable_record_id(base_token: str, table_id: str, ticket_id: str) -> s
             timeout=15,
         )
         data = json.loads((proc.stdout or "").strip() or "{}")
-        records = (data.get("data") or {}).get("records") or (data.get("data") or {}).get("items") or []
+        inner = data.get("data") or {}
+
+        # Shape 1: lark-cli matrix format: fields[], record_id_list[], data[][]
+        field_names = inner.get("fields") or []
+        rec_ids = inner.get("record_id_list") or []
+        rows = inner.get("data") or []
+        if isinstance(field_names, list) and isinstance(rec_ids, list) and isinstance(rows, list) and "工单号" in field_names:
+            tid_idx = field_names.index("工单号")
+            # Iterate in reverse so if duplicates ever existed we match the latest row
+            for idx in range(min(len(rec_ids), len(rows)) - 1, -1, -1):
+                row_vals = rows[idx]
+                if not isinstance(row_vals, list) or tid_idx >= len(row_vals):
+                    continue
+                val = row_vals[tid_idx]
+                if isinstance(val, list) and val:
+                    val = val[0].get("text") if isinstance(val[0], dict) else str(val[0])
+                if str(val or "").strip() == ticket_id:
+                    rid = str(rec_ids[idx]).strip()
+                    if rid:
+                        _cache_bitable_record_id(ticket_id, rid)
+                        return rid
+
+        # Shape 2: fallback records[] / items[] format
+        records = inner.get("records") or inner.get("items") or []
         for rec in records:
             rid = str(rec.get("record_id") or rec.get("id") or "").strip()
             fields = rec.get("fields") or {}
