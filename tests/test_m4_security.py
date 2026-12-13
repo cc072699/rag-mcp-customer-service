@@ -86,3 +86,59 @@ def test_deep_health_and_backup(monkeypatch):
     assert h["checks"]["database"]["ok"] is True
     res = client.post("/api/admin/backup").json()
     assert res["ok"] is True and res["file"].startswith("shenyu-")
+
+
+def test_order_lookup_requires_name_and_phone_last4(monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_password", "")
+    limiter._hits.clear()
+
+    # 1. Bare name alone MUST NOT leak any order
+    r_name = client.post("/api/chat", json={"message": "查一下周明轩的订单", "session_id": "test-pii-1"}).json()
+    assert not any(c["type"] == "order_card" for c in r_name["ui_cards"])
+    assert "尾号" in r_name["reply"] or "后 4 位" in r_name["reply"]
+
+    # 2. Bare phone last 4 alone MUST NOT leak any order
+    r_phone = client.post("/api/chat", json={"message": "查尾号 2093 的订单", "session_id": "test-pii-2"}).json()
+    assert not any(c["type"] == "order_card" for c in r_phone["ui_cards"])
+    assert "姓名" in r_phone["reply"]
+
+    # 3. Mismatched name + wrong phone last 4 MUST NOT leak any order
+    r_bad = client.post("/api/chat", json={"message": "周明轩 9999 订单状态", "session_id": "test-pii-3"}).json()
+    assert not any(c["type"] == "order_card" for c in r_bad["ui_cards"])
+
+    # 4. Valid Name + Phone Last-4 dual verification succeeds & masks exact address
+    r_ok = client.post("/api/chat", json={"message": "周明轩 2093 订单状态", "session_id": "test-pii-4"}).json()
+    ord_cards = [c["data"]["order"] for c in r_ok["ui_cards"] if c["type"] == "order_card"]
+    assert len(ord_cards) == 1
+    assert ord_cards[0]["order_id"] == "SY-20261211-2190"
+    assert "****" in ord_cards[0]["shipping_address"]
+
+    # 5. Multi-turn verification: Turn 1 gave name, Turn 2 replies only "2093"
+    r_mt = client.post(
+        "/api/chat",
+        json={
+            "message": "2093",
+            "session_id": "test-pii-5",
+            "history": [{"role": "user", "content": "查一下周明轩的订单"}],
+        },
+    ).json()
+    assert any(c["type"] == "order_card" and c["data"]["order"]["order_id"] == "SY-20261211-2190" for c in r_mt["ui_cards"])
+
+    for i in range(1, 6):
+        client.delete(f"/api/chat/history/test-pii-{i}")
+
+
+def test_analytics_eval_agent_takeover_and_refund_idor_guards(monkeypatch):
+    _with_password(monkeypatch)
+    assert client.get("/api/analytics/overview").status_code == 401
+    assert client.get("/api/eval/report").status_code == 401
+    assert client.post("/api/eval/run").status_code == 401
+    assert client.post("/api/chat/takeover/test-s/start", json={"actor": "agent"}).status_code == 401
+    assert client.post("/api/chat/takeover/test-s/stop", json={"actor": "agent"}).status_code == 401
+
+    # Refund confirm without having verified that order in the session -> 403 IDOR block
+    r_idor = client.post(
+        "/api/chat/refund/confirm",
+        json={"session_id": "test-unverified-session", "order_id": "SY-20261211-2190", "reason": "恶意提交"},
+    )
+    assert r_idor.status_code == 403

@@ -34,14 +34,15 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "query_order",
         "server": "shenyu-rental",
-        "description": "查询租赁订单主信息、金额、器材配置、取还门店与关联售后工单",
+        "description": "查询租赁订单主信息、金额、器材配置、取还门店与关联售后工单（支持完整订单号 SY-... 或 姓名+手机尾号后4位双重核验）",
         "risk": "read",
         "parameters": {
             "type": "object",
             "properties": {
-                "order_id": {"type": "string", "description": "订单号，例如 SY-20261210-8841 或后 4 位 8841"},
+                "order_id": {"type": "string", "description": "完整订单号，例如 SY-20261210-8841"},
+                "customer_name": {"type": "string", "description": "下单人姓名（需与 phone_last4 同时核验）"},
+                "phone_last4": {"type": "string", "description": "下单手机号后 4 位（需与 customer_name 同时核验）"},
             },
-            "required": ["order_id"],
         },
     },
     {

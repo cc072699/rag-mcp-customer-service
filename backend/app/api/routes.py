@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -656,9 +656,13 @@ class TakeoverActionRequest(BaseModel):
 
 
 @router.post("/chat/takeover/{session_id}/start")
-def start_human_takeover(session_id: str, req: TakeoverActionRequest):
+def start_human_takeover(session_id: str, req: TakeoverActionRequest, request: Request):
     from backend.app.agent.orchestrator import _notify_feishu_human_request_async
+    from backend.app.core.security import extract_token, verify_token
     from backend.app.core.takeover import enter_human_takeover
+
+    if req.actor == "agent" and get_settings().admin_password and not verify_token(extract_token(request)):
+        raise HTTPException(status_code=401, detail="坐席接管操作需要运营后台登录凭证")
 
     ensure_seeded()
     state = enter_human_takeover(
@@ -675,8 +679,12 @@ def start_human_takeover(session_id: str, req: TakeoverActionRequest):
 
 
 @router.post("/chat/takeover/{session_id}/stop")
-def stop_human_takeover(session_id: str, req: TakeoverActionRequest):
+def stop_human_takeover(session_id: str, req: TakeoverActionRequest, request: Request):
+    from backend.app.core.security import extract_token, verify_token
     from backend.app.core.takeover import exit_human_takeover
+
+    if req.actor == "agent" and get_settings().admin_password and not verify_token(extract_token(request)):
+        raise HTTPException(status_code=401, detail="坐席结束接管需要运营后台登录凭证")
 
     ensure_seeded()
     state = exit_human_takeover(
@@ -697,13 +705,26 @@ class RefundConfirmRequest(BaseModel):
 
 @router.post("/chat/refund/confirm")
 def confirm_customer_refund(req: RefundConfirmRequest):
-    """Customer clicks '确认提交退款申请' on the interactive refund_confirm_card -> executes real MCP ticket creation, Feishu Bitable sync & bot alert."""
+    """Customer clicks '确认提交退款申请' on the interactive refund_confirm_card -> verifies session owns order, then executes real MCP ticket creation."""
     from backend.app.core.policy import get_runtime_policy
     from backend.app.mcp_server.feishu_bitable import sync_ticket_to_bitable
 
     ensure_seeded()
+    clean_oid = req.order_id.strip().upper()
     with get_db_session() as db:
-        order = db.get(Order, req.order_id.strip().upper())
+        # Anti-IDOR check: ensure this session actually verified and viewed this order before allowing refund submission!
+        verified_in_session = (
+            db.query(ConversationLog)
+            .filter(
+                ConversationLog.session_id == req.session_id,
+                ConversationLog.cards_json.contains(clean_oid),
+            )
+            .first()
+        )
+        if not verified_in_session:
+            raise HTTPException(status_code=403, detail="请先在当前会话中完成订单核验（提供完整订单号或姓名+手机尾号后4位）后再提交退款申请")
+
+        order = db.get(Order, clean_oid)
         if not order:
             raise HTTPException(status_code=404, detail=f"未找到订单 {req.order_id}")
         if order.status == "REFUNDED":

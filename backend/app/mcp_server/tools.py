@@ -23,30 +23,80 @@ _TICKET_STATUS_CN = {
 }
 
 
-def query_order_tool(order_id: str) -> dict[str, Any]:
-    """查询订单详情（支持完整单号、后4位、客户姓名或手机号/后4位查询）。"""
+def _mask_address(addr: str) -> str:
+    """Keep city/district/road prefix while masking exact building/room numbers for customer PII protection."""
+    s = (addr or "").strip()
+    if len(s) <= 8:
+        return s
+    return s[:9] + "****"
+
+
+def query_order_tool(
+    order_id: str = "",
+    customer_name: str = "",
+    phone_last4: str = "",
+) -> dict[str, Any]:
+    """查询订单详情：支持完整订单号（SY-...）直接查，或「下单人姓名 + 手机尾号后 4 位」双重核验查询。"""
     ensure_seeded()
-    clean_id = order_id.strip()
+    clean_id = (order_id or "").strip()
+    clean_name = (customer_name or "").strip()
+    clean_last4 = (phone_last4 or "").strip()
+
+    # Strict dual-verification guard: never allow bare name or bare phone-last-4 lookup!
     if not clean_id:
-        return {"found": False, "error": "请提供订单号、收货人姓名或下单手机号后 4 位。"}
+        if clean_name and not (len(clean_last4) == 4 and clean_last4.isdigit()):
+            return {
+                "found": False,
+                "verification_required": True,
+                "missing_field": "phone_last4",
+                "error": "为保护您的隐私，仅凭姓名无法查询订单，请补充下单手机号后 4 位（或提供完整订单号 SY-...）。",
+            }
+        if clean_last4 and not clean_name:
+            return {
+                "found": False,
+                "verification_required": True,
+                "missing_field": "customer_name",
+                "error": "为保护您的隐私，仅凭手机尾号无法查询订单，请补充下单人姓名（或提供完整订单号 SY-...）。",
+            }
+        if not clean_name and not clean_last4:
+            return {
+                "found": False,
+                "verification_required": True,
+                "error": "请提供完整订单号（如 SY-20261211-2190），或提供「下单人姓名 + 手机尾号后 4 位」核验查询。",
+            }
 
     with get_db_session() as db:
-        order = db.get(Order, clean_id.upper())
-        if order is None:
+        order = None
+        if clean_id:
+            order = db.get(Order, clean_id.upper())
+            if order is None and clean_id.isdigit() and len(clean_id) == 4:
+                # Internal/MCP exact 4-digit order suffix fallback
+                order = (
+                    db.query(Order)
+                    .filter(Order.order_id.ilike(f"%-{clean_id}"))
+                    .order_by(Order.created_at.desc())
+                    .first()
+                )
+        elif clean_name and len(clean_last4) == 4 and clean_last4.isdigit():
+            # Dual-factor match: BOTH customer_name AND phone ending with phone_last4 must match the same order!
             order = (
                 db.query(Order)
                 .filter(
-                    or_(
-                        Order.order_id.ilike(f"%{clean_id}%"),
-                        Order.customer_name.ilike(f"%{clean_id}%"),
-                        Order.customer_email.ilike(f"%{clean_id}%"),
-                    )
+                    Order.customer_name == clean_name,
+                    Order.customer_email.ilike(f"%{clean_last4}"),
                 )
                 .order_by(Order.created_at.desc())
                 .first()
             )
+            if order is None:
+                return {
+                    "found": False,
+                    "verification_failed": True,
+                    "error": "未找到姓名与手机尾号同时匹配的订单，请核对姓名和手机号后 4 位是否正确，或直接提供完整订单号（SY-...）。",
+                }
+
         if order is None:
-            return {"found": False, "order_id": clean_id, "error": f"未找到与「{clean_id}」匹配的订单，请核对订单号或下单手机号。"}
+            return {"found": False, "order_id": clean_id, "error": f"未找到与「{clean_id}」匹配的订单，请核对完整订单号。"}
 
         shipment = db.query(Shipment).filter(Shipment.order_id == order.order_id).first()
         tickets = (
@@ -69,7 +119,7 @@ def query_order_tool(order_id: str) -> dict[str, Any]:
                 "amount_usd": order.amount_usd,
                 "status": order.status,
                 "warehouse": order.warehouse,
-                "shipping_address": order.shipping_address,
+                "shipping_address": _mask_address(order.shipping_address),
                 "created_at": order.created_at.strftime("%Y-%m-%d %H:%M"),
                 "delivered_at": order.delivered_at.strftime("%Y-%m-%d %H:%M") if order.delivered_at else None,
             },

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.core.config import get_settings
+from backend.app.core.security import limiter
 from backend.app.main import app
 
 # Keep automated tests fast & zero LLM token cost
@@ -11,6 +13,13 @@ os.environ["LLM_API_KEY"] = ""
 get_settings.cache_clear()
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _open_admin_for_functional_tests(monkeypatch):
+    """Keep functional API tests independent of local .env ADMIN_PASSWORD (auth is tested in test_m4_security.py)."""
+    monkeypatch.setattr(get_settings(), "admin_password", "")
+    limiter._hits.clear()
 
 
 def test_health_endpoint():

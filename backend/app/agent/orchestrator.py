@@ -146,20 +146,42 @@ class AgentTurnResult:
         }
 
 
+_BARE_4DIGIT_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
+
+
 def _extract_order_id(text: str) -> str | None:
-    m = _ORDER_ID_RE.search(text)
+    """Strictly extract ONLY full high-entropy order IDs (SY-YYYYMMDD-XXXX). Never match bare names or 4-digit numbers!"""
+    m = _ORDER_ID_RE.search(text or "")
     if m:
         return m.group(1).upper()
-    m2 = _SHORT_ORDER_RE.search(text)
-    if m2:
-        return m2.group(1)
-    # Support lookup by real customer name or phone last 4 digits!
+    return None
+
+
+def _extract_customer_name(text: str) -> str | None:
+    t = text or ""
     for cname in _KNOWN_CUSTOMER_NAMES:
-        if cname in text:
+        if cname in t:
             return cname
-    m3 = _PHONE_LAST4_RE.search(text)
-    if m3:
-        return m3.group(1) or m3.group(2)
+    # Also match dynamic names from newly created orders or "查<姓名>的订单"
+    m = re.search(r"(?:我叫|我是|姓名[是为：:\s]*|查(?:一下|下)?|帮我查(?:一下|下)?)([\u4e00-\u9fa5]{2,4})(?:的订单|订单|手机|尾号|\s+\d{4}|$)", t)
+    if m:
+        cand = m.group(1)
+        if cand not in ("一下", "我的", "这个", "那个", "订单", "租机", "顺丰", "同城", "门店", "退款", "退租", "工单", "客服", "人工"):
+            return cand
+    return None
+
+
+def _extract_phone_last4(text: str, *, allow_bare: bool = False) -> str | None:
+    t = text or ""
+    m = _PHONE_LAST4_RE.search(t)
+    if m:
+        return m.group(1) or m.group(2)
+    if allow_bare:
+        # Avoid matching years (2025/2026) or order suffixes inside SY-...
+        cleaned = _ORDER_ID_RE.sub("", t)
+        for cand in _BARE_4DIGIT_RE.findall(cleaned):
+            if cand not in ("2024", "2025", "2026", "2027", "1000", "2000", "5000"):
+                return cand
     return None
 
 
@@ -402,7 +424,7 @@ def run_agent_turn(
     active_skill, saved_tokens = skills_reg.match_skill(user_query)
     q_low = user_query.lower()
 
-    # 3. Entity Extraction & MCP Tool Planning
+    # 3. Entity Extraction & MCP Tool Planning (Strict Privacy: Full Order ID OR Name + Phone Last-4 BOTH required!)
     explicit_order_in_query = _extract_order_id(user_query)
     tk_match = _TICKET_ID_RE.search(user_query)
     explicit_ticket_id = tk_match.group(1).upper() if tk_match else None
@@ -415,6 +437,31 @@ def run_agent_turn(
                 break
     if not order_id:
         order_id = _extract_last_session_order_id(session_id)
+
+    # Extract Name + Phone Last-4 (supports single-turn "周明轩 2093" and multi-turn verification!)
+    q_name = _extract_customer_name(user_query)
+    q_phone4 = _extract_phone_last4(user_query, allow_bare=bool(q_name) or len(user_query.strip()) <= 16)
+    hist_name: str | None = None
+    hist_phone4: str | None = None
+    if history and not explicit_order_in_query:
+        for msg in reversed(history[-4:]):
+            if msg.get("role") == "user":
+                if not hist_name:
+                    hist_name = _extract_customer_name(msg.get("content", ""))
+                if not hist_phone4:
+                    hist_phone4 = _extract_phone_last4(msg.get("content", ""), allow_bare=True)
+
+    verified_name = q_name or (hist_name if q_phone4 else None)
+    verified_phone4 = q_phone4 or (hist_phone4 if q_name else None)
+    identity_verify_note = ""
+    if not explicit_order_in_query:
+        if q_name and not verified_phone4:
+            # Bare name without phone last 4 -> block order lookup and ask for phone last 4!
+            order_id = None
+            identity_verify_note = f"客户仅提供了姓名「{q_name}」，未提供手机尾号后 4 位。为防止隐私数据暴露，系统已拦截查单。请礼貌告知客户：为保护账户与收货地址安全，请补充下单手机号后 4 位（或提供完整订单号 SY-...）完成核验后再为您查询。"
+        elif q_phone4 and not verified_name and not order_id:
+            # Bare phone last 4 without name -> block order lookup and ask for customer name!
+            identity_verify_note = f"客户仅提供了手机尾号「{q_phone4}」，未提供下单人姓名。为防止隐私数据暴露，系统已拦截查单。请礼貌告知客户：为保护隐私安全，请同时提供下单人姓名（或完整订单号 SY-...）完成双重核验。"
 
     sku = _extract_sku(user_query)
     if not sku and history and (
@@ -512,17 +559,30 @@ def run_agent_turn(
             )
             ui_cards.append({"type": "amap_delivery_card", "data": amap_data})
 
-    # 3b. Order & Shipment MCP
-    if order_id:
-        ord_exec = execute_mcp_tool("query_order", {"order_id": order_id})
+    # 3b. Order & Shipment MCP (Full Order ID OR verified Name + Phone Last-4 dual-factor match!)
+    if not identity_verify_note and (order_id or (verified_name and verified_phone4)):
+        if explicit_order_in_query or (order_id and not (verified_name and verified_phone4)):
+            ord_args: dict[str, Any] = {"order_id": order_id}
+        else:
+            ord_args = {"customer_name": verified_name, "phone_last4": verified_phone4}
+        ord_exec = execute_mcp_tool("query_order", ord_args)
         tool_calls_log.append(ord_exec)
         if ord_exec["ok"] and ord_exec["result"].get("found"):
             order_data = ord_exec["result"]["order"]
-            check_steps.append(f"订单与支付记录核验完成（{order_data['order_id']}）")
+            order_id = order_data["order_id"]
+            check_steps.append(
+                f"订单身份核验通过（{order_data['order_id']}）"
+                if verified_name and verified_phone4
+                else f"订单与支付记录核验完成（{order_data['order_id']}）"
+            )
             ui_cards.append({"type": "order_card", "data": ord_exec["result"]})
             if not sku:
                 sku = order_data.get("sku")
+        elif ord_exec["ok"] and ord_exec["result"].get("verification_failed"):
+            check_steps.append("姓名与手机尾号双重核验未匹配，已拒绝泄露订单信息")
+            identity_verify_note = ord_exec["result"].get("error", "姓名与手机尾号不匹配，请核对后重试。")
 
+        if order_data:
             if wants_logistics or order_data.get("status") == "SHIPPED" or wants_address_change:
                 ship_exec = execute_mcp_tool("query_shipment", {"order_id_or_tracking": order_data["order_id"]})
                 tool_calls_log.append(ship_exec)
@@ -530,6 +590,45 @@ def run_agent_turn(
                     shipment_data = ship_exec["result"]["shipment"]
                     check_steps.append(f"配送轨迹拉取完成（{shipment_data['carrier']}）")
                     ui_cards.append({"type": "shipment_card", "data": shipment_data})
+
+    # 3b-0. Deterministic Privacy Guardrail: if identity verification is incomplete or failed, stop & ask politely (zero PII leak!)
+    if identity_verify_note and not order_data:
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        if q_name and not verified_phone4:
+            reply = (
+                f"您好！为保护您的账户与收货地址隐私，仅凭姓名（{q_name}）暂无法直接调取订单信息。\n\n"
+                "请补充提供 **下单手机号后 4 位**（例如直接回复 `2093`），或发送您的 **完整订单号**（如 `SY-20261211-2190`），核验通过后我立刻为您查询～"
+            )
+        elif q_phone4 and not verified_name:
+            reply = (
+                f"您好！为保护您的隐私安全，仅凭手机尾号（{q_phone4}）暂无法直接调取订单。\n\n"
+                "请补充提供 **下单人姓名** 完成双重核验，或直接发送您的 **完整订单号**（如 `SY-20261211-2190`），我马上帮您查～"
+            )
+        else:
+            reply = (
+                "抱歉，姓名与手机尾号核验未匹配到对应订单，为保护客户隐私暂无法展示信息。\n\n"
+                "请核对 **下单人姓名 + 手机号后 4 位** 是否输入正确，或直接发我 **完整订单号**（如 `SY-20261211-2190`）再试一次～"
+            )
+        res = AgentTurnResult(
+            session_id=session_id,
+            reply=reply,
+            sentiment=guard.sentiment,
+            sentiment_label="隐私核验",
+            trace={
+                "model_used": "privacy-verify-guard",
+                "tier": "guardrail",
+                "active_skill": active_skill.summary_dict() if active_skill else None,
+                "saved_prompt_tokens": saved_tokens,
+                "check_steps": ["隐私防泄露护栏生效：需「姓名 + 手机尾号后 4 位」双重核验或完整订单号"],
+                "tool_calls": tool_calls_log,
+                "rag_confident": False,
+                "rag_max_confidence": 0.0,
+                "latency_ms": latency_ms,
+                "cost_cny": 0.0,
+            },
+        )
+        _save_conversation_log(session_id, customer_name, user_query, res)
+        return res
 
     # 3b-2. Direct Ticket Status MCP Lookup (supports querying by TK-... or follow-up like "现在呢 / 审批结果 / 驳回了吗")
     queried_ticket: dict[str, Any] | None = None

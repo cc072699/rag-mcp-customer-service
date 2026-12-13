@@ -27,6 +27,8 @@ PROTECTED_PREFIXES = (
     "/api/mcp",
     "/api/integrations",
     "/api/logs",
+    "/api/analytics",
+    "/api/eval",
     "/api/health/deep",
     "/mcp",
 )
