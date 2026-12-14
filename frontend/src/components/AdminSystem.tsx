@@ -158,7 +158,7 @@ export function AdminLogin({ onSuccess }: { onSuccess: () => void }) {
             深
           </div>
           <div>
-            <div className="text-[16px] font-semibold text-[#1D2129]">深域租机客服中心</div>
+            <div className="text-[16px] font-semibold text-[#1D2129]">深域智服 · Agentic 服务中枢</div>
             <div className="text-[12px] text-[#86909C]">运营后台 · 仅限授权人员</div>
           </div>
         </div>

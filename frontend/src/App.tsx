@@ -105,7 +105,8 @@ function AdminPortal({ onLogout }: { onLogout: () => void }) {
             深
           </div>
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold tracking-tight text-[#1D2129]">深域租机客服中心</div>
+            <div className="truncate text-[14px] font-semibold tracking-tight text-[#1D2129]">深域智服</div>
+            <div className="truncate text-[11px] text-[#86909C]">Agentic 服务中枢</div>
           </div>
         </div>
 

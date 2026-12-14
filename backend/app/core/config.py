@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "深域租机 · 数码影像同城租赁智能客服平台"
+    app_name: str = "深域智服 · Agentic 服务中枢"
     app_env: str = "development"
     host: str = "0.0.0.0"
     port: int = 8000

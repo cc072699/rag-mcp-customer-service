@@ -355,8 +355,8 @@ export function ChatWorkbench() {
               深
             </div>
             <div>
-              <div className="text-[15px] font-semibold text-gray-900">深域租机客服</div>
-              <div className="text-xs text-gray-400">7×24h 专属顾问</div>
+              <div className="text-[15px] font-semibold text-gray-900">深域智服</div>
+              <div className="text-xs text-gray-400">Agentic 智能顾问 · 7×24h</div>
             </div>
           </div>
           <button
@@ -457,7 +457,7 @@ export function ChatWorkbench() {
                   在线
                 </span>
               </div>
-              <div className="hidden truncate text-[13px] text-gray-500 sm:block">深域租机 · 数码影像专属顾问</div>
+              <div className="hidden truncate text-[13px] text-gray-500 sm:block">深域智服 · Agentic 数码租机顾问</div>
             </div>
           </div>
 
@@ -466,7 +466,7 @@ export function ChatWorkbench() {
               href={PROJECT_MANUAL_URL}
               target="_blank"
               rel="noreferrer"
-              title="查看深域租机智能客服项目演示说明书（飞书云文档）"
+              title="查看深域智服 · Agentic 服务中枢项目说明书（飞书云文档）"
               className="inline-flex items-center gap-1 rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-2 text-xs font-semibold text-blue-700 shadow-2xs transition hover:border-blue-400 hover:bg-blue-100 md:gap-1.5 md:px-3.5 md:text-[13px]"
             >
               <BookOpen className="h-3.5 w-3.5 text-blue-600 md:h-4 md:w-4" />
