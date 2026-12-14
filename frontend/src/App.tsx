@@ -20,6 +20,8 @@ import { KnowledgeStudio } from './components/KnowledgeStudio'
 import { McpEvalView } from './components/McpEvalView'
 import { TicketsView } from './components/TicketsView'
 
+const PROJECT_MANUAL_URL = 'https://gcnmxnk67v98.feishu.cn/docx/N3tjdoxP0oUkZBxk0BwcFbmynzg'
+
 type AdminTab = 'dashboard' | 'sessions' | 'tickets' | 'knowledge' | 'eval' | 'data'
 
 const TAB_META: Record<AdminTab, { group: string; title: string }> = {
@@ -186,6 +188,18 @@ function AdminPortal({ onLogout }: { onLogout: () => void }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2 lg:gap-3">
+            <a
+              href={PROJECT_MANUAL_URL}
+              target="_blank"
+              rel="noreferrer"
+              title="查看项目演示说明书（飞书云文档）"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#94BFFF] bg-[#EEF4FF] px-2.5 py-1.5 text-[12px] font-semibold text-[#165DFF] transition hover:border-[#3370FF] hover:bg-[#E0ECFF] lg:gap-1.5 lg:px-3"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">项目说明书</span>
+              <span className="sm:hidden">说明书</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
             <a
               href="/"
               target="_blank"

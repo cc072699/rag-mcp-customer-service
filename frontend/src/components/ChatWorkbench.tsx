@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, ExternalLink, Headphones, Menu, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
+import { BookOpen, Camera, ExternalLink, Headphones, Menu, MessageSquare, Plus, Send, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react'
 import { api, mySessions } from '../api'
 import type { ChatMessage, TakeoverState } from '../types'
 import { GenUICard } from './GenUICard'
 import { RichText } from './RichText'
+
+const PROJECT_MANUAL_URL = 'https://gcnmxnk67v98.feishu.cn/docx/N3tjdoxP0oUkZBxk0BwcFbmynzg'
 
 function formatCountdown(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
@@ -402,8 +404,20 @@ export function ChatWorkbench() {
           )}
         </div>
 
-        {/* Low-key Merchant Portal Link (Opens independent /admin in new tab) */}
-        <div className="border-t border-gray-100 p-3">
+        {/* Prominent Project Manual + Merchant Portal Links */}
+        <div className="space-y-1.5 border-t border-gray-100 p-3">
+          <a
+            href={PROJECT_MANUAL_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2.5 text-xs font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100/80"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <BookOpen className="h-3.5 w-3.5 text-blue-600" />
+              项目演示说明书
+            </span>
+            <ExternalLink className="h-3.5 w-3.5 text-blue-500" />
+          </a>
           <a
             href="/admin"
             target="_blank"
@@ -448,6 +462,18 @@ export function ChatWorkbench() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 md:gap-2.5">
+            <a
+              href={PROJECT_MANUAL_URL}
+              target="_blank"
+              rel="noreferrer"
+              title="查看深域租机智能客服项目演示说明书（飞书云文档）"
+              className="inline-flex items-center gap-1 rounded-xl border border-blue-300 bg-blue-50 px-2.5 py-2 text-xs font-semibold text-blue-700 shadow-2xs transition hover:border-blue-400 hover:bg-blue-100 md:gap-1.5 md:px-3.5 md:text-[13px]"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-blue-600 md:h-4 md:w-4" />
+              <span className="hidden sm:inline">项目说明书</span>
+              <span className="sm:hidden">说明书</span>
+              <ExternalLink className="hidden h-3 w-3 text-blue-500 md:inline" />
+            </a>
             {takeover?.active ? (
               <button
                 disabled={takeoverBusy}
