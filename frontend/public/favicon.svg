@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2430"/>
+      <stop offset="100%" stop-color="#0F131A"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="16" y1="16" x2="50" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#3370FF"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded dark app icon base -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <!-- Outer lens / hub ring with open agentic gap -->
+  <path d="M47.5 23.5A17.5 17.5 0 1 0 49.5 32" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+  <!-- Inner optical core -->
+  <circle cx="32" cy="32" r="7.5" fill="#FFFFFF"/>
+  <!-- Agentic AI pulse spark (top-right node) -->
+  <circle cx="48" cy="16" r="5" fill="#3370FF"/>
+  <circle cx="48" cy="16" r="2.2" fill="#FFFFFF"/>
+</svg>
