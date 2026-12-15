@@ -54,6 +54,73 @@ def save_feishu_webhook_url(url: str) -> dict[str, Any]:
 
 
 _CACHED_CLI_USER_OPEN_ID: str | None = None
+_CACHED_TENANT_TOKEN: tuple[str, float] = ("", 0.0)
+
+
+def _has_feishu_openapi() -> bool:
+    s = get_settings()
+    return bool(s.feishu_app_id.strip() and s.feishu_app_secret.strip())
+
+
+def _get_feishu_tenant_token() -> str:
+    """Fetch and cache Feishu tenant_access_token using FEISHU_APP_ID / FEISHU_APP_SECRET."""
+    global _CACHED_TENANT_TOKEN
+    import time
+
+    tok, exp = _CACHED_TENANT_TOKEN
+    if tok and time.time() < exp:
+        return tok
+    s = get_settings()
+    app_id = s.feishu_app_id.strip()
+    app_secret = s.feishu_app_secret.strip()
+    if not app_id or not app_secret:
+        return ""
+    try:
+        resp = httpx.post(
+            "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+            json={"app_id": app_id, "app_secret": app_secret},
+            timeout=10.0,
+        )
+        body = resp.json() if resp.status_code == 200 else {}
+        token = str(body.get("tenant_access_token") or "").strip()
+        expire = int(body.get("expire") or 3600)
+        if token:
+            _CACHED_TENANT_TOKEN = (token, time.time() + max(60, expire - 300))
+            return token
+    except Exception:
+        pass
+    return ""
+
+
+def _send_openapi_bot_dm(title: str, lines: list[str], button_url: str = "") -> dict[str, Any]:
+    """Send Feishu Bot DM via OpenAPI when running on Linux cloud without lark-cli."""
+    import os
+
+    token = _get_feishu_tenant_token()
+    open_id = os.getenv("FEISHU_NOTIFY_OPEN_ID", "").strip()
+    if not token:
+        return {"ok": False, "skipped": True, "message": "飞书 OpenAPI Token 获取失败"}
+    if not open_id:
+        return {"ok": True, "skipped": True, "channel": "feishu_openapi", "message": "飞书 OpenAPI 应用凭证已就绪（配置 FEISHU_NOTIFY_OPEN_ID 或群 Webhook 后可定向推送消息）"}
+    md_lines = [f"**{title}**", ""] + lines
+    if button_url:
+        md_lines.append(f"\n[点击打开飞书多维表格]({button_url})")
+    try:
+        resp = httpx.post(
+            "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "receive_id": open_id,
+                "msg_type": "text",
+                "content": json.dumps({"text": "\n".join(md_lines)}, ensure_ascii=False),
+            },
+            timeout=10.0,
+        )
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        ok = resp.status_code == 200 and body.get("code", 0) == 0
+        return {"ok": ok, "channel": "feishu_openapi_dm", "message": "已通过飞书应用机器人 OpenAPI 推送" if ok else (body.get("msg") or f"HTTP {resp.status_code}")}
+    except Exception as exc:
+        return {"ok": False, "channel": "feishu_openapi_dm", "message": str(exc)}
 
 
 def _get_cli_user_open_id() -> str:
@@ -136,6 +203,10 @@ def send_feishu_bot_alert(
     """Send an interactive Feishu Group Bot card alert, falling back to zero-config Feishu Bot DM via lark-cli."""
     url = get_feishu_webhook_url()
     if not url:
+        if shutil.which("lark-cli"):
+            return _send_lark_cli_bot_dm(title, lines, button_url=button_url)
+        if _has_feishu_openapi():
+            return _send_openapi_bot_dm(title, lines, button_url=button_url)
         return _send_lark_cli_bot_dm(title, lines, button_url=button_url)
 
     elements: list[dict[str, Any]] = [
@@ -183,23 +254,29 @@ def get_bitable_status() -> dict[str, Any]:
     base_token = s.feishu_bitable_base_token.strip()
     table_id = s.feishu_bitable_table_id.strip()
     cli_ok = bool(shutil.which("lark-cli"))
-    configured = bool(base_token and table_id and cli_ok)
+    openapi_ok = _has_feishu_openapi()
+    configured = bool(base_token and table_id and (cli_ok or openapi_ok))
     url = s.feishu_bitable_url.strip() or (f"https://feishu.cn/base/{base_token}" if base_token else "")
     webhook = get_feishu_webhook_url()
     cli_open_id = _get_cli_user_open_id() if cli_ok else ""
+    bot_ready = bool(cli_open_id or openapi_ok)
     masked_webhook = (
         f"{webhook[:38]}****{webhook[-6:]}"
         if len(webhook) > 48
-        else ("已配置群 Webhook" if webhook else ("飞书应用机器人直推已就绪" if cli_open_id else ""))
+        else (
+            "已配置群 Webhook"
+            if webhook
+            else ("飞书应用机器人直推已就绪" if cli_open_id else ("飞书应用 OpenAPI 直连已就绪" if openapi_ok else ""))
+        )
     )
     return {
         "configured": configured,
         "base_token": base_token,
         "table_id": table_id,
         "url": url,
-        "webhook_configured": bool(webhook or cli_open_id),
+        "webhook_configured": bool(webhook or bot_ready),
         "webhook_masked": masked_webhook,
-        "bot_dm_ready": bool(cli_open_id),
+        "bot_dm_ready": bot_ready,
     }
 
 
@@ -295,6 +372,52 @@ def _cache_bitable_record_id(ticket_id: str, record_id: str) -> None:
         pass
 
 
+def _upsert_record_openapi(
+    base_token: str,
+    table_id: str,
+    record: dict[str, Any],
+    *,
+    ticket_id: str = "",
+) -> tuple[bool, str]:
+    token = _get_feishu_tenant_token()
+    if not token:
+        return False, "无法获取飞书 tenant_access_token"
+    headers = {"Authorization": f"Bearer {token}"}
+    record_id = ""
+    if ticket_id:
+        try:
+            with get_db_session() as db:
+                row = db.get(SystemSetting, f"bitable_rec:{ticket_id}")
+                if row and row.value.strip():
+                    record_id = row.value.strip()
+        except Exception:
+            pass
+    try:
+        if record_id:
+            resp = httpx.put(
+                f"https://open.feishu.cn/open-apis/bitable/v1/apps/{base_token}/tables/{table_id}/records/{record_id}",
+                headers=headers,
+                json={"fields": record},
+                timeout=15.0,
+            )
+        else:
+            resp = httpx.post(
+                f"https://open.feishu.cn/open-apis/bitable/v1/apps/{base_token}/tables/{table_id}/records",
+                headers=headers,
+                json={"fields": record},
+                timeout=15.0,
+            )
+        body = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code == 200 and body.get("code", 0) == 0:
+            new_rid = str(((body.get("data") or {}).get("record") or {}).get("record_id") or record_id or "").strip()
+            if ticket_id and new_rid:
+                _cache_bitable_record_id(ticket_id, new_rid)
+            return True, "updated" if record_id else "created"
+        return False, body.get("msg") or f"HTTP {resp.status_code}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 def _upsert_record(
     base_token: str,
     table_id: str,
@@ -304,7 +427,9 @@ def _upsert_record(
 ) -> tuple[bool, str]:
     cli_bin = shutil.which("lark-cli")
     if not cli_bin:
-        return False, "未检测到 lark-cli"
+        if _has_feishu_openapi():
+            return _upsert_record_openapi(base_token, table_id, record, ticket_id=ticket_id)
+        return False, "未检测到 lark-cli 且未配置飞书 OpenAPI 凭证"
     record_id = _find_bitable_record_id(base_token, table_id, ticket_id) if ticket_id else ""
     payload = json.dumps(record, ensure_ascii=False)
     cmd = [

@@ -503,13 +503,18 @@ def run_agent_turn(
     asks_my_distance = any(k in user_query for k in ["离我", "当前位置", "我这", "多远", "最近的门店", "附近有门店", "附近门店"])
     asks_location_card = any(
         k in user_query
-        for k in ["授权卡片", "定位卡片", "重新定位", "怎么测距", "怎么定位", "授权位置", "定位在哪", "重新授权"]
+        for k in [
+            "授权卡片", "定位卡片", "重新定位", "怎么测距", "怎么定位", "授权位置", "定位在哪", "重新授权",
+            "我的位置", "我在哪", "位置在哪", "获取位置", "定位一下", "查一下位置", "实时位置",
+        ]
     ) or (
         prev_asked_location
         and any(k in user_query for k in ["在哪", "没看到", "看不到", "没有卡片", "找不到", "弹不出来"])
     )
 
-    wants_location_permission = (asks_my_distance or asks_location_card) and not has_specific_place and not gps_match and not order_id
+    wants_location_permission = (
+        (asks_my_distance and not order_id) or asks_location_card
+    ) and not has_specific_place and not gps_match
     wants_amap = (
         not wants_location_permission
         and (
