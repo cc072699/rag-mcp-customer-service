@@ -2,8 +2,6 @@
 
 > **基于 MCP 工具编排 + 飞书 Wiki 混合 RAG + HITL 人工审批的可控智能体客服系统**（业务落地场景：深域租机 · 同城数码影像租赁）
 
-> 📖 **在线业务演示说明书（飞书云文档）**：[深域智服 · Agentic 服务中枢｜项目演示说明书](https://gcnmxnk67v98.feishu.cn/docx/N3tjdoxP0oUkZBxk0BwcFbmynzg)
-
 面向国内 3C 影像器材、演唱会租机与企业办公数码同城租赁场景的生产级 **Agentic 智能客服与履约服务中枢**，融合 **飞书 Wiki 单一主信源知识库**、**Hybrid RAG 混合检索**、**标准 MCP 工具协议（7 大业务与地图工具）**、**高德同城 2 小时闪送实时定位与天气拍摄建议**、**HITL 人工风控审批**、**会话质检与实时人工接管** 及 **未知问题知识缺口自学习**。
 
 系统采用 **FastAPI 单进程托管编译后 React 静态资源 + SQLite WAL（可无缝切换 PostgreSQL）** 的轻量化架构，无 PyTorch / Milvus / Elasticsearch / Redis 等重中间件，常驻内存控制在 **150MB 以内**，可稳定部署于 **2 核 2G** 云服务器。
