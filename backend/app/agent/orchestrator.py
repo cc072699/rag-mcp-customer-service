@@ -501,8 +501,15 @@ def run_agent_turn(
     prev_asked_location = any(k in prev_assistant_msg for k in ["当前所在的位置", "告诉我您", "定位", "具体地址", "城市区域", "发给我您的位置"])
     has_specific_place = any(k in user_query for k in _SPECIFIC_PLACE_HINTS)
     asks_my_distance = any(k in user_query for k in ["离我", "当前位置", "我这", "多远", "最近的门店", "附近有门店", "附近门店"])
+    asks_location_card = any(
+        k in user_query
+        for k in ["授权卡片", "定位卡片", "重新定位", "怎么测距", "怎么定位", "授权位置", "定位在哪", "重新授权"]
+    ) or (
+        prev_asked_location
+        and any(k in user_query for k in ["在哪", "没看到", "看不到", "没有卡片", "找不到", "弹不出来"])
+    )
 
-    wants_location_permission = asks_my_distance and not has_specific_place and not gps_match and not order_id
+    wants_location_permission = (asks_my_distance or asks_location_card) and not has_specific_place and not gps_match and not order_id
     wants_amap = (
         not wants_location_permission
         and (
@@ -989,7 +996,11 @@ def run_agent_turn(
 
     context_blocks: list[str] = []
     if wants_location_permission:
-        context_blocks.append("【已弹出浏览器位置授权卡片】请自然告知客户：可以直接点击下方「授权获取当前定位」按钮，或者直接发我您附近的地铁站/商圈名称，我立刻为您测算最近门店距离和同城闪送时间。")
+        context_blocks.append(
+            "【已弹出浏览器位置授权卡片】当前聊天回复正下方已渲染「授权获取您的当前位置」交互卡片。"
+            "请直接告知客户：卡片就在本条回复正下方，可点「授权获取当前定位」按钮，或直接在卡片右侧输入框填写附近地铁站/商圈名称（如“高新中地铁站”“科技园”）点击「测距」（若当前为 HTTP 公网访问，浏览器会限制 GPS，直接输入地铁站/商圈测距最稳）。"
+            "严禁编造“在小程序底部/微信授权弹窗”等不存在的位置。"
+        )
     if amap_data:
         context_blocks.append(f"【高德地图 MCP 测距与实时天气结果】\n{amap_data}")
     if booking_guide_data:

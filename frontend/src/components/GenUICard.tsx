@@ -282,6 +282,15 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
 
   if (card.type === 'location_request_card') {
     const requestBrowserLocation = () => {
+      const isLocalhost =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+      if (typeof window !== 'undefined' && !window.isSecureContext && !isLocalhost) {
+        setLocError(
+          '当前为公网 HTTP 访问，浏览器安全策略已禁止直接调用 GPS 定位；请直接在右侧输入框填写附近地铁站或商圈（如“高新中地铁站”或“科技园”）点击「测距」。'
+        )
+        return
+      }
       if (!navigator.geolocation) {
         setLocError('当前浏览器不支持定位，请直接输入地铁站或商圈名称。')
         return
@@ -298,7 +307,7 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
         },
         () => {
           setLocating(false)
-          setLocError('未能获取定位权限，您可以在下方直接输入附近的地铁站或商圈（如“高新中地铁站”）。')
+          setLocError('未能获取定位权限，您可以在右侧直接输入附近的地铁站或商圈（如“高新中地铁站”）。')
         },
         { enableHighAccuracy: true, timeout: 8000 }
       )
@@ -315,7 +324,7 @@ export function GenUICard({ card, onTicketUpdated, onSendMessage }: Props) {
               {card.data.title || '授权获取您的当前位置'}
             </div>
             <p className="mt-1 text-[13px] leading-relaxed text-gray-500">
-              {card.data.desc || '授权后即可通过高德地图实时测算最近门店距离、骑行时长与同城 1 小时闪送资格。'}
+              {card.data.desc || '授权后即可通过高德地图实时测算最近门店距离、骑行时长与同城 2 小时闪送资格。'}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
