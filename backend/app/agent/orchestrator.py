@@ -500,12 +500,18 @@ def run_agent_turn(
                 break
     prev_asked_location = any(k in prev_assistant_msg for k in ["当前所在的位置", "告诉我您", "定位", "具体地址", "城市区域", "发给我您的位置"])
     has_specific_place = any(k in user_query for k in _SPECIFIC_PLACE_HINTS)
-    asks_my_distance = any(k in user_query for k in ["离我", "当前位置", "我这", "多远", "最近的门店", "附近有门店", "附近门店"])
+    asks_my_distance = any(
+        k in user_query
+        for k in [
+            "离我", "当前位置", "当前地址", "当前具体地址", "具体地址", "我这", "多远",
+            "最近的门店", "附近有门店", "附近门店", "现在的位置", "实时位置",
+        ]
+    )
     asks_location_card = any(
         k in user_query
         for k in [
             "授权卡片", "定位卡片", "重新定位", "怎么测距", "怎么定位", "授权位置", "定位在哪", "重新授权",
-            "我的位置", "我在哪", "位置在哪", "获取位置", "定位一下", "查一下位置", "实时位置",
+            "我的位置", "我在哪", "位置在哪", "获取位置", "定位一下", "查一下位置",
         ]
     ) or (
         prev_asked_location
@@ -513,8 +519,11 @@ def run_agent_turn(
     )
 
     wants_location_permission = (
-        (asks_my_distance and not order_id) or asks_location_card
-    ) and not has_specific_place and not gps_match
+        (asks_my_distance or asks_location_card)
+        and not has_specific_place
+        and not gps_match
+        and not wants_address_change
+    )
     wants_amap = (
         not wants_location_permission
         and (
@@ -550,7 +559,8 @@ def run_agent_turn(
         )
 
     # 3a. Amap Official MCP: Location (GPS or address) + Nearest Store Distance + Flash Delivery ETA + Live Weather
-    if wants_amap and not order_id:
+    explicit_order_in_query = bool(_ORDER_RE.search(user_query))
+    if wants_amap and (bool(gps_match) or has_specific_place or not explicit_order_in_query):
         if gps_match:
             g_lat, g_lng = float(gps_match.group(1)), float(gps_match.group(2))
             amap_exec = execute_mcp_tool(
