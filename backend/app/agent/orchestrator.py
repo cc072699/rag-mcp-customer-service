@@ -559,7 +559,7 @@ def run_agent_turn(
         )
 
     # 3a. Amap Official MCP: Location (GPS or address) + Nearest Store Distance + Flash Delivery ETA + Live Weather
-    explicit_order_in_query = bool(_ORDER_RE.search(user_query))
+    explicit_order_in_query = bool(_ORDER_ID_RE.search(user_query))
     if wants_amap and (bool(gps_match) or has_specific_place or not explicit_order_in_query):
         if gps_match:
             g_lat, g_lng = float(gps_match.group(1)), float(gps_match.group(2))
